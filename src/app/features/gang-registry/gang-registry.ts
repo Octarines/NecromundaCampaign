@@ -1,0 +1,309 @@
+import { DOCUMENT, DecimalPipe } from '@angular/common';
+import { Component, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
+import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
+import { Campaign, Gang, Territory } from '../../models/campaign.model';
+import { CampaignStore } from '../../services/campaign.store';
+
+type RegistryFilter = 'active' | 'retired' | 'all';
+type RegistrySort = 'name' | 'territories' | 'reputation' | 'rating';
+type GangDialog = 'edit' | 'retire' | 'reactivate' | 'remove';
+
+function wholeNumber(control: AbstractControl): ValidationErrors | null {
+  return typeof control.value === 'number' && Number.isSafeInteger(control.value) && control.value >= 0 ? null : { wholeNumber: true };
+}
+
+function nonblank(control: AbstractControl): ValidationErrors | null {
+  return typeof control.value === 'string' && control.value.trim() ? null : { required: true };
+}
+
+@Component({
+  selector: 'app-gang-registry',
+  standalone: true,
+  imports: [ReactiveFormsModule, DecimalPipe],
+  host: { '(document:keydown.escape)': 'closeDialog()' },
+  template: `
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Campaign records // Gang registry</p>
+        <h1 class="page-title">Gangs of the underhive</h1>
+        <p class="subtitle">{{ activeCount() }} active crews / {{ store.gangs().length - activeCount() }} retired / {{ store.territories().length }} zones</p>
+      </div>
+      @if (store.unlocked()) {
+        <button type="button" class="button primary" [disabled]="store.busy()" (click)="openEditor()">+ Register gang</button>
+      }
+    </header>
+
+    <div class="toolbar registry-toolbar" aria-label="Registry filters">
+      <label class="search-label"><span class="section-label">Find a gang</span><input class="search-input" type="search" placeholder="Name, faction or player" [value]="search()" (input)="search.set($any($event.target).value)"></label>
+      <div class="filter-group" role="group" aria-label="Gang activity">
+        <button type="button" [class.selected]="filter() === 'active'" [attr.aria-pressed]="filter() === 'active'" (click)="filter.set('active')">Active</button>
+        <button type="button" [class.selected]="filter() === 'retired'" [attr.aria-pressed]="filter() === 'retired'" (click)="filter.set('retired')">Retired</button>
+        <button type="button" [class.selected]="filter() === 'all'" [attr.aria-pressed]="filter() === 'all'" (click)="filter.set('all')">All</button>
+      </div>
+      <label class="sort-label"><span class="section-label">Sort by</span><select [value]="sort()" (change)="setSort($any($event.target).value)"><option value="name">Gang name</option><option value="territories">Territories</option><option value="reputation">Reputation</option><option value="rating">Rating</option></select></label>
+      <button type="button" class="button secondary sort-direction" [attr.aria-label]="descending() ? 'Sort ascending' : 'Sort descending'" (click)="descending.set(!descending())">{{ descending() ? 'High to low' : 'Low to high' }}</button>
+    </div>
+
+    <p class="result-count muted" role="status">{{ visibleGangs().length }} {{ visibleGangs().length === 1 ? 'gang' : 'gangs' }} on record</p>
+    <section class="registry-grid" aria-label="Registered gangs">
+      @for (gang of visibleGangs(); track gang.id) {
+        <article class="gang-record" [class.retired]="!gang.active" [style.--gang-color]="gang.colorHex">
+          <div class="record-heading"><span class="banner-swatch" aria-hidden="true"></span><div class="gang-identity"><h2>{{ gang.name }}</h2><p>{{ gang.faction || 'Unaffiliated' }} <span aria-hidden="true">/</span> {{ gang.playerName || 'Player unlisted' }}</p></div><span class="chip activity">{{ gang.active ? 'ACTIVE' : 'RETIRED' }}</span></div>
+          @if (gang.motto) { <blockquote>{{ gang.motto }}</blockquote> }
+          <dl class="gang-metrics">
+            <div><dt>Territories</dt><dd>{{ store.territoryCount(gang.id) }}</dd></div>
+            <div><dt>Reputation</dt><dd>{{ gang.reputation | number:'1.0-0' }}</dd></div>
+            <div><dt>Rating</dt><dd>{{ gang.rating | number:'1.0-0' }}</dd></div>
+            <div><dt>Credits</dt><dd>{{ gang.credits | number:'1.0-0' }}</dd></div>
+          </dl>
+          <div class="holdings"><h3 class="section-label">Owned zones</h3><div class="chips">@for (zone of ownedZones().get(gang.id) ?? []; track zone.id) { <span class="chip" [title]="zone.zoneType + ' / ' + zone.status">{{ zone.name }}</span> } @empty { <span class="muted">No territory holdings</span> }</div></div>
+          @if (store.unlocked()) {
+            <footer class="record-actions"><button type="button" class="button secondary" [disabled]="store.busy()" (click)="openEditor(gang)">Edit</button><button type="button" class="button secondary" [disabled]="store.busy()" (click)="openAction(gang, gang.active ? 'retire' : 'reactivate')">{{ gang.active ? 'Retire' : 'Reactivate' }}</button><button type="button" class="button danger" [disabled]="store.busy()" (click)="openAction(gang, 'remove')">Remove</button></footer>
+          }
+        </article>
+      } @empty {
+        <div class="empty-state"><h2>No gangs on this frequency</h2><p>{{ search() ? 'No records match your search.' : 'No ' + (filter() === 'all' ? '' : filter() + ' ') + 'gangs are registered.' }}</p><button type="button" class="button secondary" (click)="resetFilters()">Show all gangs</button></div>
+      }
+    </section>
+
+    @if (dialog(); as mode) {
+      @if (store.unlocked()) {
+        <div class="modal-backdrop" (click)="backdropClose($event)">
+          <section class="modal registry-modal" role="dialog" aria-modal="true" aria-labelledby="gang-dialog-title" tabindex="-1" id="gang-dialog" (keydown.tab)="trapFocus($event)">
+            <header class="modal-head"><div><p class="eyebrow">Registry administration</p><h2 id="gang-dialog-title">{{ mode === 'edit' ? (selected() ? 'Edit gang' : 'Register gang') : mode === 'remove' ? 'Permanently remove gang' : mode === 'retire' ? 'Retire gang' : 'Reactivate gang' }}</h2></div><button type="button" class="icon-button" aria-label="Close gang dialog" title="Close" [disabled]="store.busy()" (click)="closeDialog()">&#215;</button></header>
+            @if (mode === 'edit') {
+              <form [formGroup]="form" (ngSubmit)="save()">
+                <fieldset class="modal-body form-grid" [disabled]="store.busy()">
+                  @if (selected(); as gang) { <label class="field span-2">Record ID<input [value]="gang.id" readonly></label> }
+                  <label class="field span-2">Gang name<input id="gang-name" formControlName="name" autocomplete="off" required [attr.aria-invalid]="form.controls.name.touched && form.controls.name.invalid"><span class="field-error" [hidden]="!form.controls.name.touched || form.controls.name.valid">Enter a gang name.</span></label>
+                  <label class="field">Faction<input formControlName="faction" list="gang-factions" autocomplete="off"></label>
+                  <datalist id="gang-factions">@for (faction of factions(); track faction) { <option [value]="faction"></option> }</datalist>
+                  <label class="field">Player<input formControlName="playerName" autocomplete="off"></label>
+                  <div class="field span-2"><label for="gang-color-hex">Banner color</label><div class="color-controls"><input type="color" aria-label="Choose gang banner color" [value]="validColor()" (input)="setColor($any($event.target).value)"><input id="gang-color-hex" formControlName="colorHex" spellcheck="false" placeholder="#77918b" maxlength="7"><div class="swatches" role="group" aria-label="Banner color swatches">@for (color of swatches; track color) { <button type="button" class="swatch" [style.background-color]="color" [attr.aria-label]="'Use banner color ' + color" [attr.aria-pressed]="form.controls.colorHex.value.toLowerCase() === color" [title]="color" (click)="setColor(color)"></button> }</div></div>@if (form.controls.colorHex.touched && form.controls.colorHex.invalid) { <span class="field-error">Use a six-digit hex color, such as #77918b.</span> }</div>
+                  <label class="field">Gang rating<input type="number" formControlName="rating" min="0" step="1" required></label>
+                  <label class="field">Credits<input type="number" formControlName="credits" min="0" step="1" required></label>
+                  <label class="field">Reputation<input type="number" formControlName="reputation" min="0" step="1" required></label>
+                  <label class="field activity-field"><span>Activity</span><span class="checkbox-label"><input type="checkbox" formControlName="active"> Active gang</span></label>
+                  <label class="field span-2">Motto<textarea formControlName="motto" rows="3"></textarea></label>
+                  @if (selected()?.active && !form.controls.active.value) { <p class="retirement-warning span-2">Retiring releases every owned zone to UNCLAIMED and records the retirement in each zone's history.</p> }
+                  @if (form.touched && (form.controls.rating.invalid || form.controls.credits.invalid || form.controls.reputation.invalid)) { <p class="field-error span-2" role="alert">Rating, credits and reputation must be nonnegative whole numbers.</p> }
+                </fieldset>
+                <div class="modal-actions"><button type="button" class="button secondary" [disabled]="store.busy()" (click)="closeDialog()">Cancel</button><button type="submit" class="button primary" [disabled]="store.busy() || form.invalid">{{ store.busy() ? 'Saving...' : 'Save gang' }}</button></div>
+              </form>
+            } @else {
+              <div class="modal-body confirmation-body">
+                <h3>{{ selected()?.name }}</h3>
+                @if (mode === 'retire') { <p>The gang remains on record. All {{ store.territoryCount(selected()!.id) }} owned zones will become UNCLAIMED, with a history entry for each release.</p> }
+                @if (mode === 'reactivate') { <p>The gang will return to the active registry. Previously released territory will not be restored.</p> }
+                @if (mode === 'remove') {
+                  <p>This permanently removes the gang, releases its territories with history entries, and removes its affiliation from wanted posters and dispatches. Those records will be preserved.</p>
+                  @if (removeStep() === 2) { <fieldset [disabled]="store.busy()"><label class="field" for="gang-removal-name">Type the exact gang name to confirm<input id="gang-removal-name" [formControl]="removalName" autocomplete="off"></label></fieldset><p class="field-error">This action cannot be undone.</p> }
+                }
+              </div>
+              <div class="modal-actions"><button type="button" class="button secondary" [disabled]="store.busy()" (click)="closeDialog()">Cancel</button>@if (mode === 'remove' && removeStep() === 1) { <button type="button" class="button danger" [disabled]="store.busy()" (click)="removeStep.set(2)">Continue to confirmation</button> } @else { <button type="button" class="button" [class.danger]="mode !== 'reactivate'" [class.primary]="mode === 'reactivate'" [disabled]="store.busy() || (mode === 'remove' && removalName.value !== selected()?.name)" (click)="confirmAction()">{{ store.busy() ? 'Saving...' : mode === 'remove' ? 'Remove permanently' : mode === 'retire' ? 'Confirm retirement' : 'Reactivate gang' }}</button> }</div>
+            }
+            @if (saveError() || store.error()) { <p class="dialog-error" role="alert">{{ saveError() || store.error() }}</p> }
+          </section>
+        </div>
+      }
+    }
+  `,
+  styles: `
+    :host { display: block; min-width: 0; }
+    * { box-sizing: border-box; }
+    .registry-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 1rem; }
+    .search-label { flex: 1 1 230px; display: grid; gap: .45rem; }
+    .sort-label { display: grid; gap: .45rem; }
+    select { background: #171b1b; border: 1px solid #59605e; color: #e4e6df; padding: .65rem; border-radius: 3px; max-width: 100%; }
+    .filter-group { display: flex; border: 1px solid #59605e; border-radius: 4px; overflow: hidden; }
+    .filter-group button { padding: .7rem .85rem; background: transparent; color: #c5ccc6; border: 0; cursor: pointer; min-height: 42px; }
+    .filter-group button.selected { background: #c5d2bd; color: #18201d; }
+    .result-count { margin: 1.25rem 0 .75rem; font-size: .8rem; }
+    .registry-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1.2rem; }
+    .gang-record { border: 1px solid #414a46; border-top: 3px solid var(--gang-color); background: linear-gradient(120deg, #222928, #1a201f); padding: 1.3rem; border-radius: 4px; min-width: 0; display: flex; flex-direction: column; }
+    .gang-record.retired { border-top-style: dashed; }
+    .record-heading { display: flex; gap: .8rem; align-items: start; }
+    .banner-swatch { flex: 0 0 12px; height: 38px; background: var(--gang-color); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 85%, 0 100%); }
+    .gang-identity { flex: 1; min-width: 0; }
+    h2 { margin: 0; font-size: 1.35rem; line-height: 1.25; overflow-wrap: anywhere; color: #ecede4; }
+    .gang-identity p { margin: .45rem 0 0; color: #a7b3ac; font-size: .82rem; overflow-wrap: anywhere; }
+    .gang-identity p span { padding: 0 .25rem; }
+    .activity { flex-shrink: 0; font-size: .65rem; }
+    blockquote { margin: 1.2rem 0 0; color: #d3d4c6; font-style: italic; border-left: 2px solid #626e65; padding-left: .8rem; overflow-wrap: anywhere; }
+    .gang-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid #3c4741; padding: 1rem 0; margin: 1.2rem 0; gap: .6rem; }
+    dt { color: #a7b3ac; font-size: .7rem; overflow-wrap: anywhere; }
+    dd { color: #f0eee3; margin: .3rem 0 0; font-size: 1.2rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .holdings { margin-bottom: 1.2rem; }
+    .holdings h3 { margin: 0 0 .65rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: .4rem; overflow-wrap: anywhere; }
+    .record-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: auto; padding-top: .9rem; border-top: 1px solid #3c4741; }
+    .registry-grid > .empty-state { grid-column: 1 / -1; }
+    .modal-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 1rem; background: #080d0bd9; }
+    .registry-modal { max-width: 720px; width: min(720px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; background: #202725; color: #e4e6df; border: 1px solid #59655c; border-radius: 6px; box-shadow: 0 20px 70px #0008; }
+    .modal-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding: 1.25rem; border-bottom: 1px solid #414c44; }
+    .modal-body { padding: 1.25rem; }
+    .modal-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .75rem; padding: 1rem 1.25rem; border-top: 1px solid #414c44; }
+    fieldset { margin: 0; min-width: 0; border: 0; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .span-2 { grid-column: 1 / -1; }
+    .field { display: grid; align-content: start; gap: .45rem; min-width: 0; }
+    .field input, .field textarea { max-width: 100%; min-width: 0; }
+    .color-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+    .color-controls input[type=color] { width: 44px; height: 42px; padding: 3px; flex: 0 0 44px; }
+    .color-controls input:not([type=color]) { flex: 1 1 110px; width: 110px; }
+    .swatches { display: flex; flex-wrap: wrap; gap: .4rem; }
+    .swatch { width: 30px; height: 30px; border: 2px solid #6f7872; border-radius: 3px; cursor: pointer; }
+    .swatch[aria-pressed=true] { outline: 2px solid #f1eee0; outline-offset: 2px; }
+    .checkbox-label { display: flex; align-items: center; gap: .6rem; min-height: 42px; }
+    .checkbox-label input { width: 18px; height: 18px; }
+    .field-error, .dialog-error, .retirement-warning { color: #f1ada2; font-size: .82rem; line-height: 1.5; }
+    .dialog-error { padding: 0 1.5rem 1rem; overflow-wrap: anywhere; }
+    .confirmation-body { line-height: 1.65; overflow-wrap: anywhere; }
+    .confirmation-body h3 { margin-top: 0; }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #c5d2bd; outline-offset: 3px; }
+    @media (max-width: 560px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .registry-toolbar { gap: .7rem; } .sort-label { flex: 1; } .gang-record { padding: 1rem; } .record-heading { flex-wrap: wrap; } .gang-identity { flex-basis: calc(100% - 35px); } .activity { margin-left: 25px; } .gang-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } }
+  `
+})
+export class GangRegistry {
+  readonly store = inject(CampaignStore);
+  private readonly document = inject(DOCUMENT);
+  private readonly injector = inject(Injector);
+  private returnFocus: HTMLElement | null = null;
+  readonly search = signal('');
+  readonly filter = signal<RegistryFilter>('active');
+  readonly sort = signal<RegistrySort>('territories');
+  readonly descending = signal(true);
+  readonly dialog = signal<GangDialog | null>(null);
+  readonly selected = signal<Gang | null>(null);
+  readonly saveError = signal('');
+  readonly removeStep = signal(1);
+  readonly removalName = new FormControl('', { nonNullable: true });
+  readonly swatches = ['#77918b', '#a7524b', '#b69e58', '#7087a1', '#999280', '#ad7995', '#698556', '#c4c6bd'];
+  readonly activeCount = computed(() => this.store.gangs().filter(gang => gang.active).length);
+  readonly factions = computed(() => [...new Set(['House Cawdor', 'House Delaque', 'House Escher', 'House Goliath', 'House Orlock', 'House Van Saar', 'Venators', 'Outcasts', 'Enforcers', ...this.store.gangs().map(gang => gang.faction)].filter(Boolean))].sort());
+  readonly ownedZones = computed(() => {
+    const zones = new Map<string, Territory[]>();
+    for (const zone of this.store.territories()) {
+      if (zone.ownerGangId !== null) zones.set(zone.ownerGangId, [...(zones.get(zone.ownerGangId) ?? []), zone]);
+    }
+    return zones;
+  });
+  readonly visibleGangs = computed(() => {
+    const query = this.search().trim().toLowerCase();
+    const sort = this.sort();
+    const direction = this.descending() ? -1 : 1;
+    const zones = this.ownedZones();
+    return this.store.gangs().filter(gang => (this.filter() === 'all' || gang.active === (this.filter() === 'active')) && (!query || [gang.name, gang.faction, gang.playerName].some(value => value.toLowerCase().includes(query))))
+      .sort((first, second) => {
+        const comparison = sort === 'name' ? first.name.localeCompare(second.name) : sort === 'territories' ? (zones.get(first.id)?.length ?? 0) - (zones.get(second.id)?.length ?? 0) : first[sort] - second[sort];
+        return comparison * direction || first.name.localeCompare(second.name) || first.id.localeCompare(second.id);
+      });
+  });
+  readonly form = new FormGroup({
+    name: new FormControl('', { nonNullable: true, validators: [nonblank] }),
+    faction: new FormControl('', { nonNullable: true }),
+    playerName: new FormControl('', { nonNullable: true }),
+    colorHex: new FormControl('#77918b', { nonNullable: true, validators: [Validators.pattern(/^#[\da-f]{6}$/i), Validators.required] }),
+    rating: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
+    credits: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
+    reputation: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
+    motto: new FormControl('', { nonNullable: true }),
+    active: new FormControl(true, { nonNullable: true })
+  });
+
+  setSort(value: string): void {
+    if (value === 'name' || value === 'territories' || value === 'reputation' || value === 'rating') { this.sort.set(value); this.descending.set(value !== 'name'); }
+  }
+
+  resetFilters(): void { this.search.set(''); this.filter.set('all'); }
+  validColor(): string { return /^#[\da-f]{6}$/i.test(this.form.controls.colorHex.value) ? this.form.controls.colorHex.value : '#77918b'; }
+  setColor(value: string): void { this.form.controls.colorHex.setValue(value); this.form.controls.colorHex.markAsDirty(); }
+
+  openEditor(gang?: Gang): void {
+    if (!this.store.unlocked() || this.store.busy()) return;
+    this.selected.set(gang ?? null);
+    this.form.reset(gang ?? { name: '', faction: '', playerName: '', colorHex: '#77918b', rating: 0, credits: 0, reputation: 0, motto: '', active: true });
+    this.openDialog('edit');
+  }
+
+  openAction(gang: Gang, action: 'retire' | 'reactivate' | 'remove'): void {
+    if (!this.store.unlocked() || this.store.busy()) return;
+    this.selected.set(gang); this.removeStep.set(1); this.removalName.reset(); this.openDialog(action);
+  }
+
+  private openDialog(mode: GangDialog): void {
+    this.returnFocus = this.document.activeElement as HTMLElement | null;
+    this.saveError.set('');
+    this.dialog.set(mode);
+    afterNextRender(() => this.document.getElementById(mode === 'edit' ? 'gang-name' : 'gang-dialog')?.focus(), { injector: this.injector });
+  }
+
+  closeDialog(): void {
+    if (!this.dialog() || this.store.busy()) return;
+    this.dialog.set(null); this.selected.set(null); this.returnFocus?.focus();
+  }
+
+  backdropClose(event: MouseEvent): void { if (event.target === event.currentTarget) this.closeDialog(); }
+
+  trapFocus(event: Event): void {
+    const keyboard = event as KeyboardEvent;
+    const modal = this.document.getElementById('gang-dialog');
+    const elements = modal ? Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')).filter(element => element.getClientRects().length > 0) : [];
+    const first = elements[0]; const last = elements[elements.length - 1];
+    if (!first) { keyboard.preventDefault(); modal?.focus(); return; }
+    if (keyboard.shiftKey && (this.document.activeElement === first || this.document.activeElement === modal)) { keyboard.preventDefault(); last.focus(); }
+    else if (!keyboard.shiftKey && (this.document.activeElement === last || this.document.activeElement === modal)) { keyboard.preventDefault(); first.focus(); }
+  }
+
+  async save(): Promise<void> {
+    this.form.markAllAsTouched();
+    if (this.form.invalid || !this.store.unlocked() || this.store.busy()) return;
+    const previous = this.selected();
+    const values = this.form.getRawValue();
+    const gang: Gang = { ...values, id: previous?.id ?? crypto.randomUUID(), name: values.name.trim(), faction: values.faction.trim(), playerName: values.playerName.trim(), motto: values.motto.trim() };
+    await this.write(campaign => {
+      if (previous) {
+        const index = campaign.gangs.findIndex(item => item.id === previous.id);
+        if (index < 0) throw new Error('This gang no longer exists. Reopen the registry.');
+        if (campaign.gangs[index].active && !gang.active) this.releaseTerritories(campaign, gang, 'retired');
+        campaign.gangs[index] = gang;
+      } else campaign.gangs.push(gang);
+    });
+  }
+
+  async confirmAction(): Promise<void> {
+    const gang = this.selected(); const mode = this.dialog();
+    if (!gang || !mode || mode === 'edit' || !this.store.unlocked() || this.store.busy()) return;
+    if (mode === 'remove' && (this.removeStep() !== 2 || this.removalName.value !== gang.name)) return;
+    await this.write(campaign => {
+      const current = campaign.gangs.find(item => item.id === gang.id);
+      if (!current) throw new Error('This gang no longer exists. Reopen the registry.');
+      if (mode === 'remove') {
+        this.releaseTerritories(campaign, current, 'removed');
+        campaign.gangs = campaign.gangs.filter(item => item.id !== gang.id);
+        for (const bounty of campaign.wantedBounties) if (bounty.gangId === gang.id) bounty.gangId = null;
+        for (const dispatch of campaign.voxDispatches) dispatch.involvedGangIds = dispatch.involvedGangIds.filter(id => id !== gang.id);
+      } else {
+        current.active = mode === 'reactivate';
+        if (mode === 'retire') this.releaseTerritories(campaign, current, 'retired');
+      }
+    });
+  }
+
+  private async write(update: (campaign: Campaign) => void): Promise<void> {
+    this.saveError.set('');
+    try {
+      const saved = await this.store.mutate(campaign => update(campaign));
+      if (saved) this.closeDialog();
+    } catch (error) { this.saveError.set(error instanceof Error ? error.message : 'The gang record could not be saved.'); }
+  }
+
+  private releaseTerritories(campaign: Campaign, gang: Gang, action: string): void {
+    const entry = `${new Date().toISOString()} // ${gang.name} ${action}; territory released to UNCLAIMED.`;
+    for (const zone of campaign.territories) {
+      if (zone.ownerGangId !== gang.id) continue;
+      zone.ownerGangId = null; zone.status = 'UNCLAIMED'; zone.historyLog.push(entry);
+    }
+  }
+}
