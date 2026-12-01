@@ -1,6 +1,6 @@
 # COG-SLATE // Hive-Net
 
-A standalone Angular 22 campaign terminal with strict TypeScript, reactive forms, Signals and hash routing. Campaign records live in a public GitHub Gist. No deployment workflows are configured.
+A standalone Angular 22 campaign terminal with strict TypeScript, reactive forms, Signals and hash routing. Campaign records live in a public GitHub Gist.
 
 ## Local Development
 
@@ -19,6 +19,12 @@ npm test
 ```
 
 The production bundle is generated in `dist/cog-slate/browser`. A relative base is supported with `npm run build -- --base-href ./`.
+
+## GitHub Pages
+
+The [deployment workflow](.github/workflows/deploy.yml) builds and deploys on pushes to `main` and supports manual runs. It builds `cog-slate` in production with `--base-href /NecromundaCampaign/` and uploads `dist/cog-slate/browser`.
+
+In the repository's **Settings > Pages**, select **GitHub Actions** as the build and deployment source. Hash-based routes work beneath the repository path without server-side rewrites. No campaign PAT or AI key is required by the deployment workflow.
 
 ## Campaign Access
 
