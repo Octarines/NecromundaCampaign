@@ -5,6 +5,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { CampaignStore, readSetting, saveSetting } from './services/campaign.store';
 import { SettingsModal } from './shared/settings-modal';
 import { LucideCog, LucideMonitor, LucideSettings, LucideShare2 } from '@lucide/angular';
+import { MediaGistService } from './services/media-gist.service';
 
 @Component({
   selector: 'app-root',
@@ -46,6 +47,7 @@ import { LucideCog, LucideMonitor, LucideSettings, LucideShare2 } from '@lucide/
 })
 export class App {
   readonly store = inject(CampaignStore);
+  readonly media = inject(MediaGistService);
   private readonly phosphorModes = ['amber', 'green', 'red'] as const;
   private readonly savedPhosphor = readSetting('necro_phosphor');
   readonly phosphor = signal<(typeof this.phosphorModes)[number]>(this.phosphorModes.find(mode => mode === this.savedPhosphor) ?? 'amber');
@@ -58,7 +60,7 @@ export class App {
     { path: '/wanted', label: 'Wanted', index: '03' }, { path: '/gangs', label: 'Gang Registry', index: '04' }
   ];
   readonly metaForm = inject(FormBuilder).nonNullable.group({ campaignTitle: ['', Validators.required], cyclePhase: ['', Validators.required], arbitratorNotes: '' });
-  constructor() { void this.store.load(); }
+  constructor() { void this.store.restore(); void this.media.restore(); }
   timestamp(value: string): number { return Date.parse(value); }
   togglePhosphor(): void {
     this.phosphor.update(value => this.phosphorModes[(this.phosphorModes.indexOf(value) + 1) % this.phosphorModes.length]);
@@ -66,7 +68,7 @@ export class App {
   }
   count(path: string): number { return path === '/vox' ? this.store.dispatches().length : path === '/map' ? this.store.territories().length : path === '/wanted' ? this.store.bounties().length : this.store.gangs().length; }
   openWarrants(): number { return this.store.bounties().filter(bounty => bounty.status === 'AT LARGE').length; }
-  share(): void { const url = new URL(location.href); url.search = ''; url.searchParams.set('gist', this.store.gistId()); void this.store.copy(url.href); }
+  share(): void { const url = new URL(location.href); url.search = ''; url.searchParams.set('gist', this.store.gistId()); url.searchParams.set('mediaGist', this.media.gistId()); void this.store.copy(url.href); }
   openMeta(): void { this.metaForm.reset(this.store.campaign().meta); this.metaOpen.set(true); }
   async saveMeta(): Promise<void> { if (this.metaForm.valid && await this.store.mutate(campaign => Object.assign(campaign.meta, this.metaForm.getRawValue()))) this.metaOpen.set(false); }
 }

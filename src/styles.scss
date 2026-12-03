@@ -10,12 +10,26 @@
 	--amber: #ffbf00;
 	--red: #df786b;
 	font-family: 'Share Tech Mono', 'Courier New', monospace;
-	font-size: 13px;
+	font-size: 15px;
 	background: var(--bg);
 	color: var(--text);
 }
 * { box-sizing: border-box; letter-spacing: 0; }
 body { margin: 0; min-width: 320px; background: radial-gradient(ellipse at 80% 0, #26302955, transparent 70%), var(--bg); }
+body:has(app-fighter-cards), body:has(app-member-editor) { overflow: hidden; }
+@media print {
+	body:has(app-fighter-cards) { background: white; overflow: visible; }
+	body:has(app-fighter-cards) .app-shell { display: block; max-width: none; padding: 0; background: white; text-shadow: none; }
+	body:has(app-fighter-cards) .command-bar,
+	body:has(app-fighter-cards) .campaign-banner,
+	body:has(app-fighter-cards) .main-nav,
+	body:has(app-fighter-cards) .intelligence-rail,
+	body:has(app-fighter-cards) .site-footer,
+	body:has(app-fighter-cards) app-gang-registry > :not(app-fighter-cards),
+	body:has(app-fighter-cards) .crt-active::after { display: none !important; }
+	body:has(app-fighter-cards) .workspace,
+	body:has(app-fighter-cards) .primary-workspace { display: block; padding: 0; }
+}
 button, input, select, textarea { font: inherit; }
 button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button, a { touch-action: manipulation; }
@@ -144,7 +158,7 @@ textarea { resize: vertical; min-height: 70px; }
 .initialization h2 { font: 600 28px 'Barlow Condensed', sans-serif; }
 .initialization p:not(.eyebrow) { color: var(--muted); font-size: 11px; }
 .toast { position: fixed; bottom: 24px; right: 24px; max-width: min(440px, calc(100vw - 48px)); z-index: 150; padding: 16px 22px; background: #263723; color: #e4eacb; border: 1px solid #92a66b; box-shadow: 0 8px 40px #0007; font-size: 12px; line-height: 1.6; }
-@media (min-width: 1500px) { :root { font-size: 14px; } .workspace { grid-template-columns: minmax(0, 1fr) 310px; } .campaign-banner { min-height: 255px; } }
+@media (min-width: 1500px) { .workspace { grid-template-columns: minmax(0, 1fr) 310px; } .campaign-banner { min-height: 255px; } }
 @media (max-width: 1100px) { .command-bar { padding: 14px 24px; } .workspace { padding: 0 24px; grid-template-columns: minmax(0, 1fr) 230px; } .main-nav { padding: 0 24px; } .primary-workspace { padding-right: 24px; } .intelligence-rail { padding-left: 20px; } .connection-light { display: none; } .campaign-banner { padding: 32px; } .banner-seal { display: none; } }
 @media (max-width: 800px) { .workspace { grid-template-columns: minmax(0, 1fr); } .primary-workspace { padding-right: 0; } .intelligence-rail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 25px; border-left: 0; border-top: 1px solid var(--line); padding: 28px 0 0; } .rail-section { margin: 0; } .rail-section.signal-status { padding-top: 8px; } .campaign-banner h1 { font-size: 42px; } .main-nav a { padding: 16px 12px; gap: 8px; } }
 @media (max-width: 520px) { .command-bar { padding: 13px 16px; min-height: 64px; gap: 8px; } .brand { font-size: 15px; gap: 8px; } .brand small { display: none; } .brand-mark { width: 29px; height: 29px; font-size: 24px; } .command-tools { gap: 7px; } .settings-button { width: 34px; height: 34px; justify-content: center; padding: 4px; } .settings-button span { display: none; } .campaign-banner { padding: 30px 21px; min-height: 220px; } .campaign-banner h1 { font-size: 36px; max-width: 18ch; } .campaign-banner .eyebrow { font-size: 8px; } .banner-bottom { font-size: 9px; gap: 12px; } .sector-coordinate { display: none; } .main-nav { padding: 0; } .main-nav a { min-height: 63px; font-size: 10px; padding: 12px 4px; flex-wrap: wrap; justify-content: center; gap: 5px; } .nav-index { display: none; } .nav-count { margin-left: 0; font-size: 8px; padding: 0 3px; } .workspace { padding: 0 17px; } .primary-workspace { padding-top: 26px; padding-bottom: 30px; } .page-head { align-items: flex-start; flex-wrap: wrap; gap: 15px; } .page-title { font-size: 32px; } .page-head .eyebrow { font-size: 8px; } .subtitle { font-size: 10px; } .intelligence-rail { gap: 22px; } .rail-section h2 { font-size: 22px; } .rail-section .eyebrow { font-size: 8px; } .rail-gang span { font-size: 8px; } .site-footer { padding: 20px 17px; font-size: 7px; } .modal-backdrop { padding: 10px; } .modal { max-height: 95dvh; } .modal-head { padding: 18px; } .modal-body { padding: 18px; } .modal-actions { padding: 15px 18px; } .form-grid { grid-template-columns: minmax(0, 1fr); gap: 17px; } .span-2 { grid-column: auto; } .toast { right: 14px; bottom: 14px; } }
@@ -313,4 +327,15 @@ textarea { resize: vertical; min-height: 70px; }
 	.rail-section { padding: 12px; }
 	app-vox-feed .lead-story h2 { font-size: 24px; }
 	.site-footer { font-size: 8px; }
+}
+
+@media screen {
+	.app-shell .button, .app-shell .main-nav a, .app-shell .settings-button { font-size: .85rem; }
+	.app-shell input, .app-shell select, .app-shell textarea { font-size: .9rem; }
+	.app-shell .subtitle, .app-shell .field, .app-shell .overview-stat,
+	.app-shell .rail-gang strong, .app-shell .intercept strong, .app-shell .intercept p { font-size: .85rem; }
+	.app-shell .eyebrow, .app-shell .section-label, .app-shell .banner-bottom,
+	.app-shell .connection-light, .app-shell .rail-gang span, .app-shell .intercept time { font-size: .75rem; }
+	.app-shell .arbitrator-note > p:not(.eyebrow) { font-size: .95rem; }
+	.app-shell .site-footer { font-size: .7rem; }
 }

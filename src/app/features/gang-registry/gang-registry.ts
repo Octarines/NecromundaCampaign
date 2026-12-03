@@ -1,8 +1,17 @@
 import { DOCUMENT, DecimalPipe } from '@angular/common';
 import { Component, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
 import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
-import { Campaign, Gang, Territory } from '../../models/campaign.model';
+import { Campaign, Gang, GangMember, Territory, bountyReward, resolveBounty } from '../../models/campaign.model';
 import { CampaignStore } from '../../services/campaign.store';
+import { GangLogoConfig, fallbackLogo } from '../../models/gang-logo.model';
+import { MediaGistService } from '../../services/media-gist.service';
+import { PortraitSaveService } from '../../services/portrait-save.service';
+import { GangerPortraitComponent } from '../../shared/portraits/ganger-portrait';
+import { GangLogoComponent } from '../../shared/logos/gang-logo';
+import { GangLogoEditorComponent } from '../../shared/logos/gang-logo-editor';
+import { MemberEditorComponent } from './member-editor';
+import { FighterCardsComponent } from './fighter-cards';
+import { LucideIdCard, LucidePencil } from '@lucide/angular';
 
 type RegistryFilter = 'active' | 'retired' | 'all';
 type RegistrySort = 'name' | 'territories' | 'reputation' | 'rating';
@@ -19,7 +28,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
 @Component({
   selector: 'app-gang-registry',
   standalone: true,
-  imports: [ReactiveFormsModule, DecimalPipe],
+  imports: [ReactiveFormsModule, DecimalPipe, GangerPortraitComponent, GangLogoComponent, GangLogoEditorComponent, MemberEditorComponent, FighterCardsComponent, LucideIdCard, LucidePencil],
   host: { '(document:keydown.escape)': 'closeDialog()' },
   template: `
     <header class="page-head">
@@ -29,7 +38,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
         <p class="subtitle">{{ activeCount() }} active crews / {{ store.gangs().length - activeCount() }} retired / {{ store.territories().length }} zones</p>
       </div>
       @if (store.unlocked()) {
-        <button type="button" class="button primary" [disabled]="store.busy()" (click)="openEditor()">+ Register gang</button>
+        <button type="button" class="button primary" [disabled]="(store.busy() || saving() || media.busy())" (click)="openEditor()">+ Register gang</button>
       }
     </header>
 
@@ -48,7 +57,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     <section class="registry-grid" aria-label="Registered gangs">
       @for (gang of visibleGangs(); track gang.id) {
         <article class="gang-record" [class.retired]="!gang.active" [style.--gang-color]="gang.colorHex">
-          <div class="record-heading"><span class="banner-swatch" aria-hidden="true"></span><div class="gang-identity"><h2>{{ gang.name }}</h2><p>{{ gang.faction || 'Unaffiliated' }} <span aria-hidden="true">/</span> {{ gang.playerName || 'Player unlisted' }}</p></div><span class="chip activity">{{ gang.active ? 'ACTIVE' : 'RETIRED' }}</span></div>
+          <div class="record-heading"><div class="gang-logo"><app-gang-logo [config]="media.getLogo(gang.id, gang.name, gang.colorHex)" [name]="gang.name" /></div><div class="gang-identity"><h2>{{ gang.name }}</h2><p>{{ gang.faction || 'Unaffiliated' }} <span aria-hidden="true">/</span> {{ gang.playerName || 'Player unlisted' }}</p></div><span class="chip activity">{{ gang.active ? 'ACTIVE' : 'RETIRED' }}</span></div>
           @if (gang.motto) { <blockquote>{{ gang.motto }}</blockquote> }
           <dl class="gang-metrics">
             <div><dt>Territories</dt><dd>{{ store.territoryCount(gang.id) }}</dd></div>
@@ -57,8 +66,24 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
             <div><dt>Credits</dt><dd>{{ gang.credits | number:'1.0-0' }}</dd></div>
           </dl>
           <div class="holdings"><h3 class="section-label">Owned zones</h3><div class="chips">@for (zone of ownedZones().get(gang.id) ?? []; track zone.id) { <span class="chip" [title]="zone.zoneType + ' / ' + zone.status">{{ zone.name }}</span> } @empty { <span class="muted">No territory holdings</span> }</div></div>
+          <details class="gang-roster">
+            <summary>Fighter roster <span class="chip">{{ gang.members?.length ?? 0 }}</span></summary>
+            @if (gang.members?.length) {
+              <div class="roster-selection"><label><input type="checkbox" [checked]="allSelected(gang)" [indeterminate]="selectedCount(gang) > 0 && !allSelected(gang)" (change)="selectAll(gang, $any($event.target).checked)"> Select all</label><span class="muted">{{ selectedCount(gang) }} selected</span><button type="button" class="button secondary" [disabled]="!selectedCount(gang)" (click)="showCards(gang)"><svg lucideIdCard></svg> View selected cards</button></div>
+            }
+            <ul class="member-list">
+              @for (member of gang.members ?? []; track member.id) {
+                <li class="member-record">
+                  <div class="member-select"><input type="checkbox" [attr.aria-label]="'Select ' + member.fighterName" [checked]="selectedFighters().has(member.id)" (change)="selectFighter(member.id, $any($event.target).checked)"><div class="member-portrait"><app-ganger-portrait [config]="media.get(member.id, member.fighterName, gang.colorHex)" [name]="member.fighterName" /></div></div>
+                  <div class="member-identity"><h3>{{ member.fighterName }}</h3>@if (member.title) { <p>{{ member.title }}</p> }<span class="chip">{{ member.status }}</span><p class="member-stats">{{ member.kills }} kills / {{ member.advancements }} advances / {{ member.baseValue | number:'1.0-0' }} base / {{ memberReward(member) | number:'1.0-0' }} bounty</p></div>
+                  <div class="member-edit"><button type="button" class="button secondary" (click)="showCards(gang, member)"><svg lucideIdCard></svg> View card</button>@if (store.unlocked()) { <button type="button" class="button secondary" [disabled]="store.busy() || saving() || media.busy()" (click)="openMember(gang, member)"><svg lucidePencil></svg> Edit fighter</button> }</div>
+                </li>
+              } @empty { <li class="muted">No fighters registered</li> }
+            </ul>
+            @if (store.unlocked()) { <button type="button" class="button secondary" [disabled]="store.busy() || saving() || media.busy()" (click)="openMember(gang)">+ Add fighter</button> }
+          </details>
           @if (store.unlocked()) {
-            <footer class="record-actions"><button type="button" class="button secondary" [disabled]="store.busy()" (click)="openEditor(gang)">Edit</button><button type="button" class="button secondary" [disabled]="store.busy()" (click)="openAction(gang, gang.active ? 'retire' : 'reactivate')">{{ gang.active ? 'Retire' : 'Reactivate' }}</button><button type="button" class="button danger" [disabled]="store.busy()" (click)="openAction(gang, 'remove')">Remove</button></footer>
+            <footer class="record-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="openEditor(gang)">Edit</button><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="openAction(gang, gang.active ? 'retire' : 'reactivate')">{{ gang.active ? 'Retire' : 'Reactivate' }}</button><button type="button" class="button danger" [disabled]="(store.busy() || saving() || media.busy())" (click)="openAction(gang, 'remove')">Remove</button></footer>
           }
         </article>
       } @empty {
@@ -66,15 +91,21 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
       }
     </section>
 
+    @if (memberGang(); as gang) { <app-member-editor [gang]="gang" [member]="selectedMember()" (closed)="closeMember()" /> }
+    @if (cardGang(); as gang) { <app-fighter-cards [gang]="gang" [members]="viewedMembers()" (closed)="cardGang.set(null)" (edit)="editFromCard(gang, $event)" /> }
+
     @if (dialog(); as mode) {
       @if (store.unlocked()) {
         <div class="modal-backdrop" (click)="backdropClose($event)">
           <section class="modal registry-modal" role="dialog" aria-modal="true" aria-labelledby="gang-dialog-title" tabindex="-1" id="gang-dialog" (keydown.tab)="trapFocus($event)">
-            <header class="modal-head"><div><p class="eyebrow">Registry administration</p><h2 id="gang-dialog-title">{{ mode === 'edit' ? (selected() ? 'Edit gang' : 'Register gang') : mode === 'remove' ? 'Permanently remove gang' : mode === 'retire' ? 'Retire gang' : 'Reactivate gang' }}</h2></div><button type="button" class="icon-button" aria-label="Close gang dialog" title="Close" [disabled]="store.busy()" (click)="closeDialog()">&#215;</button></header>
+            <header class="modal-head"><div><p class="eyebrow">Registry administration</p><h2 id="gang-dialog-title">{{ mode === 'edit' ? (selected() ? 'Edit gang' : 'Register gang') : mode === 'remove' ? 'Permanently remove gang' : mode === 'retire' ? 'Retire gang' : 'Reactivate gang' }}</h2></div><button type="button" class="icon-button" aria-label="Close gang dialog" title="Close" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">&#215;</button></header>
             @if (mode === 'edit') {
               <form [formGroup]="form" (ngSubmit)="save()">
-                <fieldset class="modal-body form-grid" [disabled]="store.busy()">
+                <fieldset class="modal-body form-grid" [disabled]="(store.busy() || saving() || media.busy())">
                   @if (selected(); as gang) { <label class="field span-2">Record ID<input [value]="gang.id" readonly></label> }
+                  <app-gang-logo-editor class="span-2" [name]="form.controls.name.value || 'New gang'" [config]="logoDraft()" (configChange)="logoDraft.set($event)" [disabled]="store.busy() || saving() || media.busy() || !media.unlocked()" />
+                  @if (!media.unlocked()) { <p class="muted span-2" role="status">Media locked. Unlock media to save this record and logo.</p> }
+                  @if (media.error()) { <p class="field-error span-2" role="alert">{{ media.error() }}</p> }
                   <label class="field span-2">Gang name<input id="gang-name" formControlName="name" autocomplete="off" required [attr.aria-invalid]="form.controls.name.touched && form.controls.name.invalid"><span class="field-error" [hidden]="!form.controls.name.touched || form.controls.name.valid">Enter a gang name.</span></label>
                   <label class="field">Faction<input formControlName="faction" list="gang-factions" autocomplete="off"></label>
                   <datalist id="gang-factions">@for (faction of factions(); track faction) { <option [value]="faction"></option> }</datalist>
@@ -88,7 +119,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
                   @if (selected()?.active && !form.controls.active.value) { <p class="retirement-warning span-2">Retiring releases every owned zone to UNCLAIMED and records the retirement in each zone's history.</p> }
                   @if (form.touched && (form.controls.rating.invalid || form.controls.credits.invalid || form.controls.reputation.invalid)) { <p class="field-error span-2" role="alert">Rating, credits and reputation must be nonnegative whole numbers.</p> }
                 </fieldset>
-                <div class="modal-actions"><button type="button" class="button secondary" [disabled]="store.busy()" (click)="closeDialog()">Cancel</button><button type="submit" class="button primary" [disabled]="store.busy() || form.invalid">{{ store.busy() ? 'Saving...' : 'Save gang' }}</button></div>
+                <div class="modal-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">Cancel</button><button type="submit" class="button primary" [disabled]="(store.busy() || saving() || media.busy()) || !media.unlocked() || !media.loaded() || form.invalid">{{ (store.busy() || saving() || media.busy()) ? 'Saving...' : 'Save gang' }}</button></div>
               </form>
             } @else {
               <div class="modal-body confirmation-body">
@@ -97,12 +128,12 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
                 @if (mode === 'reactivate') { <p>The gang will return to the active registry. Previously released territory will not be restored.</p> }
                 @if (mode === 'remove') {
                   <p>This permanently removes the gang, releases its territories with history entries, and removes its affiliation from wanted posters and dispatches. Those records will be preserved.</p>
-                  @if (removeStep() === 2) { <fieldset [disabled]="store.busy()"><label class="field" for="gang-removal-name">Type the exact gang name to confirm<input id="gang-removal-name" [formControl]="removalName" autocomplete="off"></label></fieldset><p class="field-error">This action cannot be undone.</p> }
+                  @if (removeStep() === 2) { <fieldset [disabled]="(store.busy() || saving() || media.busy())"><label class="field" for="gang-removal-name">Type the exact gang name to confirm<input id="gang-removal-name" [formControl]="removalName" autocomplete="off"></label></fieldset><p class="field-error">This action cannot be undone.</p> }
                 }
               </div>
-              <div class="modal-actions"><button type="button" class="button secondary" [disabled]="store.busy()" (click)="closeDialog()">Cancel</button>@if (mode === 'remove' && removeStep() === 1) { <button type="button" class="button danger" [disabled]="store.busy()" (click)="removeStep.set(2)">Continue to confirmation</button> } @else { <button type="button" class="button" [class.danger]="mode !== 'reactivate'" [class.primary]="mode === 'reactivate'" [disabled]="store.busy() || (mode === 'remove' && removalName.value !== selected()?.name)" (click)="confirmAction()">{{ store.busy() ? 'Saving...' : mode === 'remove' ? 'Remove permanently' : mode === 'retire' ? 'Confirm retirement' : 'Reactivate gang' }}</button> }</div>
+              <div class="modal-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">Cancel</button>@if (mode === 'remove' && removeStep() === 1) { <button type="button" class="button danger" [disabled]="(store.busy() || saving() || media.busy())" (click)="removeStep.set(2)">Continue to confirmation</button> } @else { <button type="button" class="button" [class.danger]="mode !== 'reactivate'" [class.primary]="mode === 'reactivate'" [disabled]="(store.busy() || saving() || media.busy()) || (mode === 'remove' && removalName.value !== selected()?.name)" (click)="confirmAction()">{{ (store.busy() || saving() || media.busy()) ? 'Saving...' : mode === 'remove' ? 'Remove permanently' : mode === 'retire' ? 'Confirm retirement' : 'Reactivate gang' }}</button> }</div>
             }
-            @if (saveError() || store.error()) { <p class="dialog-error" role="alert">{{ saveError() || store.error() }}</p> }
+            @if (saveError() || (mode === 'edit' && portraitSaveError()) || store.error()) { <p class="dialog-error" role="alert">{{ saveError() || (mode === 'edit' && portraitSaveError()) || store.error() }}</p> }
           </section>
         </div>
       }
@@ -122,19 +153,37 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .registry-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1.2rem; }
     .gang-record { border: 1px solid #414a46; border-top: 3px solid var(--gang-color); background: linear-gradient(120deg, #222928, #1a201f); padding: 1.3rem; border-radius: 4px; min-width: 0; display: flex; flex-direction: column; }
     .gang-record.retired { border-top-style: dashed; }
-    .record-heading { display: flex; gap: .8rem; align-items: start; }
-    .banner-swatch { flex: 0 0 12px; height: 38px; background: var(--gang-color); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 85%, 0 100%); }
+    .record-heading { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: .8rem; align-items: start; }
+    .gang-logo { position: relative; width: 80px; height: 80px; grid-row: span 2; overflow: hidden; background: #101b16; border: 1px solid var(--gang-color); box-shadow: inset 0 0 8px #0009; }
+    .gang-logo app-gang-logo, .member-portrait app-ganger-portrait { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
     .gang-identity { flex: 1; min-width: 0; }
     h2 { margin: 0; font-size: 1.35rem; line-height: 1.25; overflow-wrap: anywhere; color: #ecede4; }
     .gang-identity p { margin: .45rem 0 0; color: #a7b3ac; font-size: .82rem; overflow-wrap: anywhere; }
     .gang-identity p span { padding: 0 .25rem; }
-    .activity { flex-shrink: 0; font-size: .65rem; }
+    .activity { grid-column: 2; justify-self: start; font-size: .65rem; }
     blockquote { margin: 1.2rem 0 0; color: #d3d4c6; font-style: italic; border-left: 2px solid #626e65; padding-left: .8rem; overflow-wrap: anywhere; }
     .gang-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid #3c4741; padding: 1rem 0; margin: 1.2rem 0; gap: .6rem; }
     dt { color: #a7b3ac; font-size: .7rem; overflow-wrap: anywhere; }
     dd { color: #f0eee3; margin: .3rem 0 0; font-size: 1.2rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .holdings { margin-bottom: 1.2rem; }
     .holdings h3 { margin: 0 0 .65rem; }
+    .gang-roster { border-top: 1px solid #3c4741; padding-block: .9rem; }
+    .gang-roster summary { cursor: pointer; color: #e4e6df; font-size: .85rem; }
+    .gang-roster summary .chip { margin-left: .5rem; }
+    .member-list { list-style: none; margin: .8rem 0; padding: 0; }
+    .member-record { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: start; gap: .65rem; border-bottom: 1px solid #3c4741; padding-block: .85rem; }
+    .member-portrait { width: 56px; height: 72px; overflow: hidden; border: 1px solid var(--gang-color); background: #101b16; }
+    .member-identity { min-width: 0; overflow-wrap: anywhere; }
+    .member-identity h3 { margin: 0 0 .3rem; font-size: .95rem; }
+    .member-identity p { margin: .3rem 0; font-size: .75rem; color: #b7c1ba; }
+    .member-identity .chip { font-size: .6rem; }
+    .member-edit { grid-column: 2; display: flex; flex-wrap: wrap; gap: .5rem; }
+    .member-edit .button, .roster-selection .button { display: inline-flex; gap: .4rem; align-items: center; }
+    svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .member-select { display: grid; justify-items: center; gap: .5rem; }
+    input[type=checkbox] { width: 18px; height: 18px; accent-color: #b7cba8; }
+    .roster-selection { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding-top: 1rem; font-size: .75rem; }
+    .roster-selection label { display: flex; align-items: center; gap: .4rem; }
     .chips { display: flex; flex-wrap: wrap; gap: .4rem; overflow-wrap: anywhere; }
     .record-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: auto; padding-top: .9rem; border-top: 1px solid #3c4741; }
     .registry-grid > .empty-state { grid-column: 1 / -1; }
@@ -145,7 +194,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .modal-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .75rem; padding: 1rem 1.25rem; border-top: 1px solid #414c44; }
     fieldset { margin: 0; min-width: 0; border: 0; }
     .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-    .span-2 { grid-column: 1 / -1; }
+    .span-2 { grid-column: 1 / -1; min-width: 0; }
     .field { display: grid; align-content: start; gap: .45rem; min-width: 0; }
     .field input, .field textarea { max-width: 100%; min-width: 0; }
     .color-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -162,11 +211,38 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .confirmation-body h3 { margin-top: 0; }
     button:disabled { cursor: not-allowed; opacity: .5; }
     button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #c5d2bd; outline-offset: 3px; }
-    @media (max-width: 560px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .registry-toolbar { gap: .7rem; } .sort-label { flex: 1; } .gang-record { padding: 1rem; } .record-heading { flex-wrap: wrap; } .gang-identity { flex-basis: calc(100% - 35px); } .activity { margin-left: 25px; } .gang-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } }
+    @media (max-width: 560px) { .form-grid { grid-template-columns: minmax(0, 1fr); } .registry-toolbar { gap: .7rem; } .sort-label { flex: 1; } .gang-record { padding: 1rem; } .gang-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } }
   `
 })
 export class GangRegistry {
   readonly store = inject(CampaignStore);
+  readonly media = inject(MediaGistService);
+  private readonly saver = inject(PortraitSaveService);
+  readonly portraitSaveError = computed(() => this.saver.error());
+  private draftId = '';
+  readonly saving = signal(false);
+  readonly logoDraft = signal<GangLogoConfig>(fallbackLogo('New gang'));
+  readonly memberGang = signal<Gang | null>(null);
+  readonly selectedMember = signal<GangMember | null>(null);
+  readonly selectedFighters = signal(new Set<string>());
+  readonly cardGang = signal<Gang | null>(null);
+  private readonly cardIds = signal<string[]>([]);
+  readonly viewedMembers = computed(() => {
+    const gang = this.store.gangs().find(item => item.id === this.cardGang()?.id);
+    return (gang?.members ?? []).filter(member => this.cardIds().includes(member.id));
+  });
+  selectFighter(id: string, selected: boolean): void {
+    this.selectedFighters.update(current => { const next = new Set(current); if (selected) next.add(id); else next.delete(id); return next; });
+  }
+  selectedCount(gang: Gang): number { return (gang.members ?? []).filter(member => this.selectedFighters().has(member.id)).length; }
+  allSelected(gang: Gang): boolean { return !!gang.members?.length && this.selectedCount(gang) === gang.members.length; }
+  selectAll(gang: Gang, selected: boolean): void { for (const member of gang.members ?? []) this.selectFighter(member.id, selected); }
+  showCards(gang: Gang, member?: GangMember): void {
+    this.cardIds.set(member ? [member.id] : (gang.members ?? []).filter(fighter => this.selectedFighters().has(fighter.id)).map(fighter => fighter.id));
+    this.cardGang.set(gang);
+  }
+  editFromCard(gang: Gang, member: GangMember): void { this.openMember(gang, member); }
+  readonly memberReward = (member: GangMember): number => bountyReward({ ...member, gangId: null });
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private returnFocus: HTMLElement | null = null;
@@ -221,16 +297,26 @@ export class GangRegistry {
   setColor(value: string): void { this.form.controls.colorHex.setValue(value); this.form.controls.colorHex.markAsDirty(); }
 
   openEditor(gang?: Gang): void {
-    if (!this.store.unlocked() || this.store.busy()) return;
+    if (!this.store.unlocked() || (this.store.busy() || this.saving() || this.media.busy())) return;
+    this.draftId = gang?.id ?? crypto.randomUUID();
+    this.logoDraft.set(structuredClone(this.media.getLogo(this.draftId, gang?.name ?? 'New gang', gang?.colorHex ?? '#77918b')));
     this.selected.set(gang ?? null);
     this.form.reset(gang ?? { name: '', faction: '', playerName: '', colorHex: '#77918b', rating: 0, credits: 0, reputation: 0, motto: '', active: true });
     this.openDialog('edit');
   }
 
   openAction(gang: Gang, action: 'retire' | 'reactivate' | 'remove'): void {
-    if (!this.store.unlocked() || this.store.busy()) return;
+    if (!this.store.unlocked() || (this.store.busy() || this.saving() || this.media.busy())) return;
     this.selected.set(gang); this.removeStep.set(1); this.removalName.reset(); this.openDialog(action);
   }
+
+  openMember(gang: Gang, member?: GangMember): void {
+    if (!this.store.unlocked() || this.store.busy() || this.saving() || this.media.busy() || this.dialog()) return;
+    this.selectedMember.set(member ?? null);
+    this.memberGang.set(gang);
+  }
+
+  closeMember(): void { this.memberGang.set(null); this.selectedMember.set(null); }
 
   private openDialog(mode: GangDialog): void {
     this.returnFocus = this.document.activeElement as HTMLElement | null;
@@ -240,7 +326,7 @@ export class GangRegistry {
   }
 
   closeDialog(): void {
-    if (!this.dialog() || this.store.busy()) return;
+    if (!this.dialog() || (this.store.busy() || this.saving() || this.media.busy())) return;
     this.dialog.set(null); this.selected.set(null); this.returnFocus?.focus();
   }
 
@@ -258,31 +344,38 @@ export class GangRegistry {
 
   async save(): Promise<void> {
     this.form.markAllAsTouched();
-    if (this.form.invalid || !this.store.unlocked() || this.store.busy()) return;
+    if (this.dialog() !== 'edit' || this.form.invalid || !this.store.unlocked() || !this.media.unlocked() || !this.media.loaded() || (this.store.busy() || this.saving() || this.media.busy())) return;
     const previous = this.selected();
     const values = this.form.getRawValue();
-    const gang: Gang = { ...values, id: previous?.id ?? crypto.randomUUID(), name: values.name.trim(), faction: values.faction.trim(), playerName: values.playerName.trim(), motto: values.motto.trim() };
-    await this.write(campaign => {
-      if (previous) {
-        const index = campaign.gangs.findIndex(item => item.id === previous.id);
-        if (index < 0) throw new Error('This gang no longer exists. Reopen the registry.');
-        if (campaign.gangs[index].active && !gang.active) this.releaseTerritories(campaign, gang, 'retired');
-        campaign.gangs[index] = gang;
-      } else campaign.gangs.push(gang);
-    });
+    const gang: Gang = { ...values, id: this.draftId, name: values.name.trim(), faction: values.faction.trim(), playerName: values.playerName.trim(), motto: values.motto.trim() };
+    this.saveError.set('');
+    this.saving.set(true);
+    let saved = false;
+    try {
+      saved = await this.saver.saveLogo(campaign => {
+        const index = campaign.gangs.findIndex(item => item.id === gang.id);
+        if (previous && index < 0) throw new Error('This gang no longer exists. Reopen the registry.');
+        if (index >= 0) {
+          if (campaign.gangs[index].active && !gang.active) this.releaseTerritories(campaign, gang, 'retired');
+          campaign.gangs[index] = { ...gang, members: campaign.gangs[index].members ?? [] };
+        } else campaign.gangs.push({ ...gang, members: [] });
+      }, gang.id, this.logoDraft());
+    } catch (error) { this.saveError.set(error instanceof Error ? error.message : 'The gang record and logo could not be saved.'); }
+    finally { this.saving.set(false); }
+    if (saved) this.closeDialog();
   }
 
   async confirmAction(): Promise<void> {
     const gang = this.selected(); const mode = this.dialog();
-    if (!gang || !mode || mode === 'edit' || !this.store.unlocked() || this.store.busy()) return;
+    if (!gang || !mode || mode === 'edit' || !this.store.unlocked() || (this.store.busy() || this.saving() || this.media.busy())) return;
     if (mode === 'remove' && (this.removeStep() !== 2 || this.removalName.value !== gang.name)) return;
     await this.write(campaign => {
       const current = campaign.gangs.find(item => item.id === gang.id);
       if (!current) throw new Error('This gang no longer exists. Reopen the registry.');
       if (mode === 'remove') {
         this.releaseTerritories(campaign, current, 'removed');
+        campaign.wantedBounties = campaign.wantedBounties.map(bounty => bounty.gangId === gang.id ? { ...resolveBounty(campaign, bounty), gangId: null, memberId: null } : bounty);
         campaign.gangs = campaign.gangs.filter(item => item.id !== gang.id);
-        for (const bounty of campaign.wantedBounties) if (bounty.gangId === gang.id) bounty.gangId = null;
         for (const dispatch of campaign.voxDispatches) dispatch.involvedGangIds = dispatch.involvedGangIds.filter(id => id !== gang.id);
       } else {
         current.active = mode === 'reactivate';

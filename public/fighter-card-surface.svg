@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680" preserveAspectRatio="none">
+  <defs>
+    <filter id="paper" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".045 .06" numOctaves="5" seed="37" result="grain"/>
+      <feColorMatrix in="grain" type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="1.9" intercept="-.48"/>
+        <feFuncG type="linear" slope="1.9" intercept="-.48"/>
+        <feFuncB type="linear" slope="1.9" intercept="-.48"/>
+        <feFuncA type="linear" slope=".53"/>
+      </feComponentTransfer>
+      <feBlend in="SourceGraphic" mode="multiply"/>
+    </filter>
+    <filter id="pitted" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="3" seed="19" result="grain"/>
+      <feColorMatrix in="grain" type="saturate" values="0"/>
+      <feComponentTransfer>
+        <feFuncR type="linear" slope="3" intercept="-.95"/>
+        <feFuncG type="linear" slope="3" intercept="-.95"/>
+        <feFuncB type="linear" slope="3" intercept="-.95"/>
+      </feComponentTransfer>
+      <feBlend in="SourceGraphic" mode="multiply"/>
+    </filter>
+    <filter id="grime" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".055" numOctaves="4" seed="83"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 .13 0 0 0 0 .14 0 0 0 0 .12 0 0 0 4 -1.9"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="chips" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".2" numOctaves="3" seed="54"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 .91 0 0 0 0 .91 0 0 0 0 .86 0 0 0 12 -6.3"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+    <radialGradient id="edge">
+      <stop offset=".45" stop-color="#e9e9df" stop-opacity="0"/>
+      <stop offset=".78" stop-color="#55584f" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#20271f" stop-opacity=".62"/>
+    </radialGradient>
+    <radialGradient id="edge-mask">
+      <stop offset=".36" stop-color="#fff" stop-opacity=".06"/>
+      <stop offset=".68" stop-color="#fff" stop-opacity=".25"/>
+      <stop offset=".92" stop-color="#fff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <mask id="dirty-edges"><rect width="960" height="680" fill="url(#edge-mask)"/></mask>
+  </defs>
+  <rect width="960" height="680" rx="20" fill="#55574f" filter="url(#pitted)"/>
+  <rect x="21" y="21" width="918" height="638" rx="8" fill="#ddded5" filter="url(#paper)"/>
+  <rect x="15" y="15" width="930" height="650" rx="12" fill="url(#edge)"/>
+  <g mask="url(#dirty-edges)">
+    <rect width="960" height="680" rx="20" fill="#292d25" filter="url(#grime)" opacity=".3"/>
+    <rect width="960" height="680" rx="20" fill="#efeee3" filter="url(#chips)" opacity=".1"/>
+  </g>
+  <g fill="none" stroke-linecap="round">
+    <path d="m74 42 17-11 6 2 22-13m-83 160 6 31-4 9m832 298 13-27-1-12 9-17M684 29l-15 17-4 2m64 580-23 16-11-3-15 9M46 572l18 11 3 12" stroke="#f2f1e7" stroke-width="1.8" opacity=".45"/>
+    <path d="m206 16-7 27 5 9m572 600 19-16 7 3M923 196l-7 18 2 13M37 388l13-8 9 2m-5-302 13 3" stroke="#282d24" stroke-width="1.2" opacity=".3"/>
+  </g>
+  <g fill="#a2a496" stroke="#373d32" stroke-width="1.5">
+    <circle cx="11" cy="116" r="5"/><circle cx="11" cy="241" r="5"/><circle cx="11" cy="466" r="5"/><circle cx="949" cy="116" r="5"/><circle cx="949" cy="466" r="5"/>
+  </g>
+  <g stroke="#3a4034" stroke-width="1.5" opacity=".7"><path d="m8 115 6 2m-6 123 6 2m-6 223 6 2m932-352 6 2m-6 348 6 2"/></g>
+</svg>

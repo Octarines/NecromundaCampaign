@@ -1,6 +1,6 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { Campaign, emptyCampaign, Gang, validateCampaign } from '../models/campaign.model';
-import { DEFAULT_GIST, GistSyncService } from './gist-sync.service';
+import { Campaign, emptyCampaign, Gang, resolveBounty, validateCampaign } from '../models/campaign.model';
+import { CAMPAIGN_FILE, DEFAULT_GIST, GistSyncService } from './gist-sync.service';
 
 export function readSetting(key: string): string {
   try { return localStorage.getItem(key) ?? ''; } catch { return ''; }
@@ -19,7 +19,7 @@ export class CampaignStore {
   readonly gangs = computed(() => this.campaign().gangs);
   readonly activeGangs = computed(() => this.gangs().filter(gang => gang.active));
   readonly territories = computed(() => this.campaign().territories);
-  readonly bounties = computed(() => this.campaign().wantedBounties);
+  readonly bounties = computed(() => this.campaign().wantedBounties.map(bounty => resolveBounty(this.campaign(), bounty)));
   readonly dispatches = computed(() => [...this.campaign().voxDispatches].sort((first, second) => Date.parse(second.date) - Date.parse(first.date)));
   readonly zoneTypes = computed(() => [...new Set(this.territories().map(zone => zone.zoneType))].sort());
   readonly gistId = signal(new URLSearchParams(location.search).get('gist') || readSetting('necro_gist_id') || DEFAULT_GIST);
@@ -36,6 +36,12 @@ export class CampaignStore {
   private token = '';
   private revision = '';
   private noticeTimer?: ReturnType<typeof setTimeout>;
+
+  async restore(): Promise<void> {
+    const token = readSetting('necro_pat').trim();
+    if (token) await this.configure(this.gistId(), token);
+    else await this.load();
+  }
 
   gang(id: string | null): Gang | undefined { return this.gangs().find(gang => gang.id === id); }
   gangName(id: string | null): string { return this.gang(id)?.name ?? 'Unclaimed'; }
@@ -110,9 +116,17 @@ export class CampaignStore {
     if (!this.unlocked() || this.demo() || this.busy()) { this.notify('Write controls are locked or a sync is already running.'); return false; }
     this.busy.set(true); this.error.set(''); this.connection.set('SYNCING TO COGITATOR');
     try {
-      const candidate = validateCampaign(structuredClone(next));
+      let candidate = validateCampaign(structuredClone(next));
       candidate.meta.lastUpdated = new Date().toISOString();
-      this.revision = await this.sync.write(this.gistId(), this.token, candidate, this.revision);
+      this.revision = await this.sync.write(this.gistId(), this.token, candidate, this.revision, CAMPAIGN_FILE, {
+        base: structuredClone(this.campaign()),
+        normalize: value => {
+          const empty = typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
+          if (empty && !this.isEmpty()) throw new Error('Save conflict: the campaign was cleared in another session. Your draft has not been saved.');
+          return empty ? emptyCampaign() : validateCampaign(value);
+        },
+        committed: value => { candidate = validateCampaign(value); }
+      });
       this.state.set(candidate); this.isEmpty.set(false); this.notify('DATA COMMITTED'); return true;
     } catch (error) { this.error.set(this.message(error)); return false; }
     finally { this.busy.set(false); this.connection.set(this.unlocked() ? 'ARBITRATOR // WRITE ACCESS' : 'READ-ONLY // GIST LINKED'); }
@@ -126,7 +140,11 @@ export class CampaignStore {
     if (!this.unlocked() || this.busy() || this.demo()) return false;
     this.busy.set(true); this.error.set('');
     try {
-      this.revision = await this.sync.write(this.gistId(), this.token, {}, this.revision);
+      this.revision = await this.sync.write(this.gistId(), this.token, {}, this.revision, CAMPAIGN_FILE, {
+        base: structuredClone(this.campaign()), replace: true,
+        normalize: value => typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0 ? emptyCampaign() : validateCampaign(value),
+        committed: () => {}
+      });
       this.state.set(emptyCampaign()); this.isEmpty.set(true); this.notify('Campaign cleared. The Gist now contains {}.'); return true;
     } catch (error) { this.error.set(this.message(error)); return false; }
     finally { this.busy.set(false); }

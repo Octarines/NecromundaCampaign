@@ -1,0 +1,51 @@
+import { TestBed } from '@angular/core/testing';
+import { describe, expect, it } from 'vitest';
+import { GangMember, emptyFighterCard } from '../../models/campaign.model';
+import { FighterCardComponent } from './fighter-card';
+
+describe('Fighter card', () => {
+  const member: GangMember = { id: 'one', fighterName: 'Ash', title: 'Champion', status: 'CAPTURED', kills: 12, crimes: ['Theft'], advancements: 0, baseValue: 150, customBountyOverride: null, notableGear: 'Mesh armour', notes: 'Old injury', portraitUrl: '' };
+  it('renders the reference sections without bounty fields for a legacy fighter', async () => {
+    const fixture = TestBed.createComponent(FighterCardComponent);
+    fixture.componentRef.setInput('member', member);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.textContent).toContain('Ash');
+    expect(element.textContent).toContain('CREDS');
+    expect(element.textContent).toContain('Old injury');
+    expect(element.textContent).not.toContain('CAPTURED');
+    expect(element.textContent).not.toContain('Theft');
+    expect(element.textContent).not.toContain('kills');
+    expect(element.querySelectorAll('tbody tr')).toHaveLength(4);
+    expect(element.querySelectorAll('.profile label')).toHaveLength(13);
+    expect(element.querySelector('.fighter-card')?.classList.contains('phosphor')).toBe(true);
+    fixture.componentInstance.appearance.set('reference');
+    await fixture.whenStable();
+    expect(element.querySelector('.fighter-card')?.classList.contains('phosphor')).toBe(false);
+    expect(element.style.getPropertyValue('--reference-card-surface')).toContain('fighter-card-surface.svg');
+    expect(element.style.getPropertyValue('--reference-card-seal')).toContain('fighter-card-seal.svg');
+    expect(element.querySelectorAll('input, button, img')).toHaveLength(0);
+  });
+  it('emits independent editable profiles including extra weapon rows', async () => {
+    const fixture = TestBed.createComponent(FighterCardComponent);
+    fixture.componentRef.setInput('member', { ...member, card: emptyFighterCard() });
+    fixture.componentRef.setInput('editable', true);
+    await fixture.whenStable();
+    let updated = member;
+    fixture.componentInstance.changed.subscribe(value => { updated = value; fixture.componentRef.setInput('member', value); });
+    const input = fixture.nativeElement.querySelector('[aria-label="Weapon Skill"]') as HTMLInputElement;
+    input.value = '3+';
+    input.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect(updated.card?.characteristics.WS).toBe('3+');
+    fixture.componentInstance.addWeapon();
+    await fixture.whenStable();
+    expect(updated.card?.weapons).toHaveLength(5);
+    fixture.componentInstance.weaponField(4, 'name', 'Stub gun');
+    await fixture.whenStable();
+    expect(updated.card?.weapons[4].name).toBe('Stub gun');
+    fixture.componentInstance.removeWeapon(4);
+    expect(updated.card?.weapons).toHaveLength(4);
+    expect(member.card).toBeUndefined();
+  });
+});

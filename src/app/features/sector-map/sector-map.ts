@@ -1,14 +1,17 @@
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Territory, TerritoryStatus } from '../../models/campaign.model';
 import { CampaignStore } from '../../services/campaign.store';
 import { sectorLayout } from './sector-layout';
+import { IndustrialSchematic } from './industrial-schematic';
+import { TerritoryIcon } from './territory-icon';
+import { territorySymbol } from './territory-symbols';
 
 @Component({
   selector: 'app-sector-map',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [CommonModule, ReactiveFormsModule, IndustrialSchematic, TerritoryIcon],
   host: { '(document:keydown.escape)': 'escape()' },
   template: `
     <header class="page-head">
@@ -34,11 +37,17 @@ import { sectorLayout } from './sector-layout';
       }
       <span class="legend-badge"><span class="owner-dot unclaimed"></span>Unclaimed</span>
     </div>
-    <div class="map-layout" [class.has-inspector]="selected() !== null">
+    <div class="type-legend" aria-label="Territory type symbols">
+      @for (type of store.zoneTypes(); track type) {
+        <button type="button" class="type-key" [class.active]="zoneFilter() === type" [attr.aria-pressed]="zoneFilter() === type" (click)="zoneFilter.set(zoneFilter() === type ? '' : type)"><app-territory-icon [type]="type" /><span>{{ symbol(type).code }} / {{ type }}</span></button>
+      }
+    </div>
+    <div class="map-layout" [class.has-inspector]="selected() !== null && detailsOpen()">
       <section class="map-panel" aria-label="Sector territories">
         <div class="coordinate-strip"><span>GRID / DOMINION</span><span>{{ store.territories().length | number:'3.0-0' }} CONTACTS</span></div>
         <div class="plot-scroll" tabindex="0" role="region" aria-label="Territory schematic, horizontally scrollable">
           <div class="sector-plot" [style.aspect-ratio]="layout().width + ' / ' + layout().height">
+            <app-industrial-schematic />
             <svg class="plot-svg" [attr.viewBox]="'0 0 ' + layout().width + ' ' + layout().height" preserveAspectRatio="none" aria-hidden="true">
               <defs>
                 <pattern id="sector-grid-lines" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M 40 0 L 0 0 0 40" class="grid-line" /></pattern>
@@ -56,14 +65,24 @@ import { sectorLayout } from './sector-layout';
               <button type="button" class="sector-node" [class.selected]="selected()?.id === node.territory.id"
                 [class.contested]="node.territory.status === 'CONTESTED'" [style.--owner-color]="store.gangColor(node.territory.ownerGangId)"
                 [style.left.%]="node.position.x / layout().width * 100" [style.top.%]="node.position.y / layout().height * 100"
-                [attr.aria-pressed]="selected()?.id === node.territory.id" [attr.aria-label]="node.territory.name + ', ' + ownerName(node.territory.ownerGangId) + ', ' + node.territory.status"
-                [title]="node.territory.name + ' / ' + node.territory.status" (click)="inspect(node.territory.id)">
-                <span class="node-ring"><span class="node-core"></span></span>
-                <strong>{{ node.territory.name }}</strong><span class="node-coordinate">{{ node.position.coordinate }}</span>
+                [attr.data-territory-id]="node.territory.id" [attr.aria-expanded]="selected()?.id === node.territory.id" aria-controls="sector-selection"
+                [attr.aria-pressed]="selected()?.id === node.territory.id" [attr.aria-label]="node.territory.name + ', ' + node.territory.zoneType + ', ' + ownerName(node.territory.ownerGangId) + ', ' + node.territory.status"
+                [title]="node.territory.name + ' / ' + node.territory.zoneType + ' / ' + node.territory.status" (click)="inspect(node.territory.id)">
+                <span class="node-ring"><app-territory-icon [type]="node.territory.zoneType" /></span>
+                <strong>{{ node.territory.name }}</strong><span class="node-coordinate">{{ node.position.coordinate }} / {{ symbol(node.territory.zoneType).code }}</span>
               </button>
             }
           </div>
         </div>
+        @if (selected(); as territory) {
+          <section class="selection-callout" id="sector-selection" aria-labelledby="selection-title" [style.--selection-color]="store.gangColor(territory.ownerGangId)" [style.--callout-x]="(selectionPosition()?.x ?? 0) / layout().width * 100 + '%'" [style.--callout-y]="(selectionPosition()?.y ?? 0) / layout().height * 100 + '%'">
+            <div class="selection-topline"><span>CONTACT ACQUIRED // SECTOR DOSSIER</span><button type="button" class="icon-button" aria-label="Close location callout" title="Close location" (click)="closeInspector()">&#215;</button></div>
+            <div class="selection-heading"><app-territory-icon [type]="territory.zoneType" /><div><p>{{ symbol(territory.zoneType).code }} / {{ territory.zoneType }}</p><h2 #selectionHeading tabindex="-1" id="selection-title">{{ territory.name }}</h2></div></div>
+            <dl class="selection-stats"><div><dt>CONTROL</dt><dd [style.color]="store.gangColor(territory.ownerGangId)">{{ ownerName(territory.ownerGangId) }}</dd></div><div><dt>STATUS</dt><dd>{{ territory.status }}</dd></div></dl>
+            <div class="callout-copy"><h3>FIELD INTELLIGENCE</h3><p>{{ territory.description || 'No description filed.' }}</p><h3>RESOURCE YIELD</h3><p>{{ territory.boonSummary || 'No boons recorded.' }}</p></div>
+            <button type="button" class="button secondary dossier-button" [attr.aria-expanded]="detailsOpen()" (click)="detailsOpen.set(!detailsOpen())">{{ detailsOpen() ? 'Collapse full record' : 'Open full record / history' }}</button>
+          </section>
+        }
         <div class="coordinate-strip"><span>TOPOLOGY / SCHEMATIC</span><span>AUSPEX LINK / ACTIVE</span></div>
         @if (!filteredTerritories().length) {
           <div class="empty-state"><h2>No territories on this grid</h2><p>{{ store.territories().length ? 'No records match these filters.' : 'The sector registry is empty.' }}</p>
@@ -71,7 +90,8 @@ import { sectorLayout } from './sector-layout';
           </div>
         }
       </section>
-      @if (selected(); as territory) {
+      @if (detailsOpen()) {
+        @if (selected(); as territory) {
         <aside class="inspector" aria-labelledby="territory-inspector-title">
           <div class="inspector-head"><p class="eyebrow">Territory dossier</p><button class="icon-button" type="button" title="Close inspector" aria-label="Close inspector" (click)="closeInspector()">&#215;</button></div>
           <p class="section-label">{{ territory.zoneType }}</p><h2 id="territory-inspector-title">{{ territory.name }}</h2>
@@ -101,6 +121,7 @@ import { sectorLayout } from './sector-layout';
           }
           @if (actionError()) { <p class="status error" role="alert">{{ actionError() }}</p> }
         </aside>
+        }
       }
     </div>
     <section class="territory-ledger" aria-labelledby="ledger-title">
@@ -144,6 +165,9 @@ import { sectorLayout } from './sector-layout';
     .map-layout { display:grid; gap:1.1rem; align-items:start; min-width:0; }
     .map-layout.has-inspector { grid-template-columns:minmax(0,1.3fr) minmax(230px,.9fr); }
     .gang-legend { display:flex; flex-wrap:wrap; gap:.4rem; margin:0 0 .85rem; }
+    .type-legend { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 16px; }
+    .type-key { display:flex; align-items:center; gap:7px; color:var(--muted); border:1px solid var(--line); background:#060905; padding:6px 8px; font:inherit; font-size:10px; text-align:left; }
+    .type-key.active,.type-key:hover { color:var(--amber); border-color:var(--amber); }
     .legend-badge { display:inline-flex; align-items:center; gap:.4rem; border:1px solid var(--line); padding:.25rem .4rem; font-size:.65rem; max-width:100%; overflow-wrap:anywhere; }
     .unclaimed { --owner-color:var(--muted); }
     .map-panel { min-width:0; border:1px solid var(--line); position:relative; }
@@ -151,24 +175,40 @@ import { sectorLayout } from './sector-layout';
     .coordinate-strip:first-child { border-bottom:1px solid var(--line); }
     .coordinate-strip:last-child { border-top:1px solid var(--line); }
     .plot-scroll,.ledger-scroll { overflow:auto; max-width:100%; }
-    .sector-plot { min-width:480px; width:100%; position:relative; isolation:isolate; background:color-mix(in srgb,var(--text) 1%,black); }
+    .sector-plot { min-width:560px; width:100%; position:relative; isolation:isolate; background:#020502; }
     .sector-plot::after { content:''; position:absolute; inset:0; pointer-events:none; background:repeating-linear-gradient(0deg,transparent 0 3px,color-mix(in srgb,var(--text) 3%,transparent) 3px 4px); }
     .plot-svg { position:absolute; inset:0; width:100%; height:100%; }
-    .grid-line { fill:none; stroke:var(--line); stroke-width:.5; }
-    .connector { stroke:var(--amber); stroke-width:1; opacity:.65; }
+    .grid-line { fill:none; stroke:var(--line); stroke-width:.5; opacity:.3; }
+    .connector { stroke:var(--amber); stroke-width:1.2; opacity:.5; stroke-dasharray:3 5; }
     .sump-channel { fill:none; stroke:var(--amber); stroke-width:22; opacity:.09; }
     .sump-axis { fill:none; stroke:var(--amber); stroke-width:1; stroke-dasharray:8 7; opacity:.3; }
     .hazard-line { stroke:var(--amber); stroke-width:2; opacity:.2; }
     .hazard-patch { stroke:var(--amber); stroke-width:.6; stroke-dasharray:3 4; opacity:.5; }
-    .sector-node { position:absolute; transform:translate(-50%,-20px); width:130px; min-height:40px; padding:0; display:flex; flex-direction:column; align-items:center; border:0; background:transparent; color:var(--owner-color); font:inherit; cursor:pointer; z-index:1; }
-    .node-ring { width:40px; height:40px; display:grid; place-items:center; flex:none; border:1px solid transparent; border-radius:50%; }
+    .sector-node { position:absolute; transform:translate(-50%,-24px); width:130px; min-height:48px; padding:0; display:flex; flex-direction:column; align-items:center; border:0; background:transparent; color:var(--owner-color); font:inherit; cursor:pointer; z-index:1; }
+    .node-ring { width:46px; height:46px; display:grid; place-items:center; flex:none; border:2px solid var(--owner-color); border-radius:8px; background:#030603; outline:3px solid #020502; box-shadow:0 0 15px #000; }
     .node-core { width:23px; height:23px; border-radius:50%; border:2px solid var(--owner-color); background:var(--owner-color); box-shadow:inset 0 0 0 5px black,0 0 9px color-mix(in srgb,var(--owner-color) 25%,transparent); }
-    .sector-node strong { max-width:130px; padding:2px 4px; background:color-mix(in srgb,var(--text) 3%,black); border:1px solid var(--line); font-size:.64rem; font-weight:500; line-height:1.35; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
-    .node-coordinate { font-size:.55rem; color:var(--muted); padding-top:3px; }
+    .sector-node strong { max-width:130px; padding:4px 6px; background:#030603; border:1px solid var(--owner-color); color:#e7efdf; font-size:11px; font-weight:500; line-height:1.4; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin-top:5px; }
+    .node-coordinate { font-size:9px; color:var(--text); padding:3px 5px; background:#030603; }
     .sector-node:hover .node-ring,.sector-node.selected .node-ring { border-color:var(--owner-color); box-shadow:0 0 0 3px color-mix(in srgb,var(--owner-color) 15%,transparent); }
     .sector-node.selected strong { color:var(--text); border-color:var(--amber); }
     .sector-node.contested .node-ring::after { content:'!'; color:crimson; font-weight:bold; position:absolute; top:0; margin-left:32px; }
     .sector-node:focus-visible,.ledger-inspect:focus-visible { outline:2px solid var(--amber); outline-offset:3px; }
+    .selection-callout { position:absolute; z-index:3; width:310px; max-width:calc(100% - 24px); left:clamp(12px,calc(var(--callout-x) + 40px),calc(100% - 322px)); top:clamp(40px,calc(var(--callout-y) - 25px),calc(100% - 440px)); background:#050b05; border:1px solid var(--amber); border-top:3px solid var(--selection-color); box-shadow:0 10px 40px #000e,0 0 0 5px #0008; padding:13px; color:var(--text); text-shadow:none; }
+    .selection-topline { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:9px; padding-bottom:9px; border-bottom:1px solid var(--line); }
+    .selection-topline .icon-button { width:28px; height:28px; min-height:28px; }
+    .selection-heading { display:flex; align-items:center; gap:12px; margin:13px 0; }
+    .selection-heading > app-territory-icon { color:var(--selection-color); width:42px; height:42px; border:1px solid var(--selection-color); }
+    .selection-heading > div { min-width:0; }
+    .selection-heading p { font-size:10px; margin:0 0 4px; color:var(--muted); }
+    .selection-heading h2 { font:400 18px/1.35 'Share Tech Mono',monospace; margin:0; color:var(--amber); }
+    .selection-stats { margin:0; border-block:1px solid var(--line); padding:9px 0; display:grid; gap:8px; }
+    .selection-stats > div { display:grid; grid-template-columns:58px minmax(0,1fr); gap:8px; font-size:11px; }
+    .selection-stats dt { color:var(--muted); font-size:9px; }
+    .selection-stats dd { margin:0; overflow-wrap:anywhere; }
+    .callout-copy { max-height:190px; overflow:auto; scrollbar-color:var(--line) #050b05; }
+    .callout-copy h3 { font:400 9px/1.5 'Share Tech Mono',monospace; color:var(--muted); margin:12px 0 5px; }
+    .callout-copy p { font-size:12px; line-height:1.7; white-space:pre-wrap; margin:0 0 10px; }
+    .dossier-button { margin-top:10px; width:100%; font-size:10px; }
     .territory-ledger { margin-top:1.5rem; border-top:1px solid var(--line); min-width:0; }
     .ledger-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:.8rem 0; color:var(--amber); }
     .ledger-head h2 { margin:0; font-size:.85rem; text-transform:uppercase; } .ledger-head span { font-size:.65rem; color:var(--muted); }
@@ -189,15 +229,19 @@ import { sectorLayout } from './sector-layout';
     .editor-fields { border:0; margin:0; padding:0; min-width:0; } .territory-modal { max-height:90dvh; overflow:auto; width:min(42rem, calc(100vw - 2rem)); }
     .empty-state { grid-column:1/-1; } .gang-tag { border-left:3px solid; padding-left:.55rem; }
     @container(max-width:999px) { .map-layout.has-inspector { grid-template-columns:1fr; } .inspector { border-left:0; border-top:1px solid var(--line); padding:1rem 0 0; } }
+    @container(max-width:600px) { .selection-callout { position:relative; left:auto; top:auto; width:auto; max-width:none; margin:12px; } .callout-copy { max-height:240px; } .type-key { font-size:9px; } }
   `]
 })
 export class SectorMap {
   public readonly store = inject(CampaignStore);
+  private readonly injector = inject(Injector);
+  readonly selectionHeading = viewChild<ElementRef<HTMLHeadingElement>>('selectionHeading');
+  readonly detailsOpen = signal(false);
   private readonly formBuilder = inject(FormBuilder).nonNullable;
   readonly search = signal('');
   readonly zoneFilter = signal('');
   readonly ownerFilter = signal('');
-  readonly selectedId = signal<string | null | undefined>(undefined);
+  readonly selectedId = signal<string | null | undefined>(null);
   readonly selected = computed(() => this.selectedId() === undefined ? this.store.territories()[0] ?? null : this.store.territories().find(territory => territory.id === this.selectedId()) ?? null);
   readonly editorOpen = signal(false);
   readonly editingId = signal<string | null>(null);
@@ -218,6 +262,7 @@ export class SectorMap {
     );
   });
   readonly layout = computed(() => sectorLayout(this.store.territories()));
+  readonly selectionPosition = computed(() => this.layout().nodes.find(node => node.id === this.selected()?.id));
   readonly plottedTerritories = computed(() => {
     const positions = new Map(this.layout().nodes.map(position => [position.id, position]));
     return this.filteredTerritories().map(territory => ({ territory, position: positions.get(territory.id)! }));
@@ -233,8 +278,22 @@ export class SectorMap {
   }
 
   clearFilters(): void { this.search.set(''); this.zoneFilter.set(''); this.ownerFilter.set(''); }
-  inspect(id: string): void { this.selectedId.set(id); this.purgeId.set(null); this.actionError.set(''); }
-  closeInspector(): void { if (!this.store.busy()) { this.selectedId.set(null); this.purgeId.set(null); } }
+  symbol(type: string): ReturnType<typeof territorySymbol> { return territorySymbol(type, this.store.zoneTypes()); }
+  inspect(id: string): void {
+    this.selectedId.set(id); this.purgeId.set(null); this.actionError.set('');
+    afterNextRender(() => {
+      const heading = this.selectionHeading()?.nativeElement;
+      heading?.focus({ preventScroll:true });
+      heading?.closest<HTMLElement>('.selection-callout')?.scrollIntoView({ block:'nearest', inline:'nearest', behavior:'instant' });
+    }, { injector: this.injector });
+  }
+  closeInspector(): void {
+    if (!this.store.busy()) {
+      const id = this.selected()?.id;
+      this.selectedId.set(null); this.purgeId.set(null); this.detailsOpen.set(false);
+      if (id) document.querySelector<HTMLButtonElement>(`[data-territory-id="${CSS.escape(id)}"]`)?.focus({ preventScroll:true });
+    }
+  }
 
   openEditor(territory?: Territory): void {
     if (!this.store.unlocked() || this.store.busy()) return;

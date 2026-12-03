@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="420" viewBox="0 0 420 420">
+  <defs>
+    <path id="legend" d="M77 210a133 133 0 1 1 266 0 133 133 0 1 1-266 0"/>
+    <filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency=".13" numOctaves="3" seed="11" result="noise"/>
+      <feColorMatrix in="noise" type="luminanceToAlpha"/>
+      <feComponentTransfer><feFuncA type="discrete" tableValues="0 0 1 1"/></feComponentTransfer>
+      <feComposite in="SourceGraphic" operator="in"/>
+    </filter>
+  </defs>
+  <g fill="#363b31" stroke="#363b31" filter="url(#ink)">
+    <g transform="translate(210 210)" stroke="none">
+      <path d="M-24-190h48l5 23 25 7 17-17 42 24-7 24 18 18 24-7 24 42-17 17 7 25 23 5v48l-23 5-7 25 17 17-24 42-24-7-18 18 7 24-42 24-17-17-25 7-5 23h-48l-5-23-25-7-17 17-42-24 7-24-18-18-24 7-24-42 17-17-7-25-23-5v-48l23-5 7-25-17-17 24-42 24 7 18-18-7-24 42-24 17 17 25-7zM0-158a158 158 0 1 0 0 316A158 158 0 1 0 0-158" fill-rule="evenodd"/>
+    </g>
+    <circle cx="210" cy="210" r="153" fill="none" stroke-width="3"/>
+    <circle cx="210" cy="210" r="112" fill="none" stroke-width="3"/>
+    <text font-family="monospace" font-size="20" font-weight="bold" letter-spacing="3" stroke="none"><textPath href="#legend" startOffset="8%">COG-SLATE / ROSTER ARCHIVE / VERIFIED /</textPath></text>
+    <path d="M210 127c-45 0-76 28-76 66 0 25 8 41 22 51l4 27 24 5 4 25h45l4-25 24-5 4-27c14-10 22-26 22-51 0-38-31-66-77-66z" stroke="none"/>
+    <g fill="#e1e2d8" stroke="none">
+      <path d="m153 194 43 9-9 25-25-4zm114 0-43 9 9 25 25-4zm-57 30-10 24h20z"/>
+      <path d="M195 270h5v24h-5zm13 0h5v24h-5zm13 0h5v24h-5z"/>
+      <path d="m212 130-12 22 16 17-12 17 5 8 21-26-16-18 8-20z"/>
+    </g>
+    <path d="m145 316 130-2m-119 9 109-1" fill="none" stroke-width="4"/>
+  </g>
+</svg>
