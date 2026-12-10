@@ -3,15 +3,17 @@ import { Component, ElementRef, Injector, afterNextRender, computed, inject, sig
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Territory, TerritoryStatus } from '../../models/campaign.model';
 import { CampaignStore } from '../../services/campaign.store';
-import { sectorLayout } from './sector-layout';
+import { assignTerritoryPosition, pinTerritoryPositions, resolvedPositions, sectorLayout } from './sector-layout';
+import { LucideShuffle } from '@lucide/angular';
 import { IndustrialSchematic } from './industrial-schematic';
 import { TerritoryIcon } from './territory-icon';
 import { territorySymbol } from './territory-symbols';
+import { TERRITORY_ICONS, TerritoryIconId } from '../../models/territory-icon.model';
 
 @Component({
   selector: 'app-sector-map',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule, IndustrialSchematic, TerritoryIcon],
+  imports: [CommonModule, ReactiveFormsModule, IndustrialSchematic, TerritoryIcon, LucideShuffle],
   host: { '(document:keydown.escape)': 'escape()' },
   template: `
     <header class="page-head">
@@ -39,7 +41,7 @@ import { territorySymbol } from './territory-symbols';
     </div>
     <div class="type-legend" aria-label="Territory type symbols">
       @for (type of store.zoneTypes(); track type) {
-        <button type="button" class="type-key" [class.active]="zoneFilter() === type" [attr.aria-pressed]="zoneFilter() === type" (click)="zoneFilter.set(zoneFilter() === type ? '' : type)"><app-territory-icon [type]="type" /><span>{{ symbol(type).code }} / {{ type }}</span></button>
+        <button type="button" class="type-key" [class.active]="zoneFilter() === type" [attr.aria-pressed]="zoneFilter() === type" (click)="zoneFilter.set(zoneFilter() === type ? '' : type)"><span>{{ symbol(type).code }} / {{ type }}</span></button>
       }
     </div>
     <div class="map-layout" [class.has-inspector]="selected() !== null && detailsOpen()">
@@ -68,7 +70,7 @@ import { territorySymbol } from './territory-symbols';
                 [attr.data-territory-id]="node.territory.id" [attr.aria-expanded]="selected()?.id === node.territory.id" aria-controls="sector-selection"
                 [attr.aria-pressed]="selected()?.id === node.territory.id" [attr.aria-label]="node.territory.name + ', ' + node.territory.zoneType + ', ' + ownerName(node.territory.ownerGangId) + ', ' + node.territory.status"
                 [title]="node.territory.name + ' / ' + node.territory.zoneType + ' / ' + node.territory.status" (click)="inspect(node.territory.id)">
-                <span class="node-ring"><app-territory-icon [type]="node.territory.zoneType" /></span>
+                <span class="node-ring"><app-territory-icon [type]="node.territory.zoneType" [icon]="node.territory.icon" /></span>
                 <strong>{{ node.territory.name }}</strong><span class="node-coordinate">{{ node.position.coordinate }} / {{ symbol(node.territory.zoneType).code }}</span>
               </button>
             }
@@ -77,8 +79,8 @@ import { territorySymbol } from './territory-symbols';
         @if (selected(); as territory) {
           <section class="selection-callout" id="sector-selection" aria-labelledby="selection-title" [style.--selection-color]="store.gangColor(territory.ownerGangId)" [style.--callout-x]="(selectionPosition()?.x ?? 0) / layout().width * 100 + '%'" [style.--callout-y]="(selectionPosition()?.y ?? 0) / layout().height * 100 + '%'">
             <div class="selection-topline"><span>CONTACT ACQUIRED // SECTOR DOSSIER</span><button type="button" class="icon-button" aria-label="Close location callout" title="Close location" (click)="closeInspector()">&#215;</button></div>
-            <div class="selection-heading"><app-territory-icon [type]="territory.zoneType" /><div><p>{{ symbol(territory.zoneType).code }} / {{ territory.zoneType }}</p><h2 #selectionHeading tabindex="-1" id="selection-title">{{ territory.name }}</h2></div></div>
-            <dl class="selection-stats"><div><dt>CONTROL</dt><dd [style.color]="store.gangColor(territory.ownerGangId)">{{ ownerName(territory.ownerGangId) }}</dd></div><div><dt>STATUS</dt><dd>{{ territory.status }}</dd></div></dl>
+            <div class="selection-heading"><app-territory-icon [type]="territory.zoneType" [icon]="territory.icon" /><div><h2 #selectionHeading tabindex="-1" id="selection-title">{{ territory.name }}</h2></div></div>
+            <dl class="selection-stats"><div><dt>TYPE</dt><dd>{{ symbol(territory.zoneType).code }} / {{ territory.zoneType }}</dd></div><div><dt>CONTROL</dt><dd [style.color]="store.gangColor(territory.ownerGangId)">{{ ownerName(territory.ownerGangId) }}</dd></div><div><dt>STATUS</dt><dd>{{ territory.status }}</dd></div></dl>
             <div class="callout-copy"><h3>FIELD INTELLIGENCE</h3><p>{{ territory.description || 'No description filed.' }}</p><h3>RESOURCE YIELD</h3><p>{{ territory.boonSummary || 'No boons recorded.' }}</p></div>
             <button type="button" class="button secondary dossier-button" [attr.aria-expanded]="detailsOpen()" (click)="detailsOpen.set(!detailsOpen())">{{ detailsOpen() ? 'Collapse full record' : 'Open full record / history' }}</button>
           </section>
@@ -130,7 +132,7 @@ import { territorySymbol } from './territory-symbols';
         <table><thead><tr><th scope="col">Sector</th><th scope="col">Designation</th><th scope="col">Controlling gang</th><th scope="col">Boon</th><th scope="col">Status</th></tr></thead>
           <tbody>@for (node of plottedTerritories(); track node.territory.id) {
             <tr [class.active-row]="selected()?.id === node.territory.id">
-              <td>{{ node.position.coordinate }}</td><th scope="row"><button type="button" class="ledger-inspect" [attr.aria-pressed]="selected()?.id === node.territory.id" (click)="inspect(node.territory.id)">{{ node.territory.name }}</button></th>
+              <td>{{ node.position.coordinate }}</td><th scope="row"><button type="button" class="ledger-inspect" [attr.aria-pressed]="selected()?.id === node.territory.id" (click)="inspect(node.territory.id)"><app-territory-icon [type]="node.territory.zoneType" [icon]="node.territory.icon" /><span>{{ node.territory.name }}</span></button></th>
               <td><span class="ledger-owner" [style.--owner-color]="store.gangColor(node.territory.ownerGangId)"><span class="owner-dot"></span>{{ ownerName(node.territory.ownerGangId) }}</span></td>
               <td class="boon-cell">{{ node.territory.boonSummary || 'None recorded' }}</td><td [class.warning]="node.territory.status === 'CONTESTED'">{{ node.territory.status }}</td>
             </tr>
@@ -146,8 +148,19 @@ import { territorySymbol } from './territory-symbols';
             <fieldset class="editor-fields" [disabled]="store.busy()"><div class="modal-body form-grid">
               <label class="field">Territory name<input formControlName="name" maxlength="160" autofocus />@if (form.controls.name.touched && form.controls.name.invalid) { <span class="error">A name is required.</span> }</label>
               <label class="field">Zone type<input formControlName="zoneType" list="territory-zone-types" maxlength="120" /><datalist id="territory-zone-types">@for (zone of store.zoneTypes(); track zone) { <option [value]="zone"></option> }</datalist></label>
+              <fieldset class="span-2 icon-picker"><legend class="section-label">Territory icon</legend><div class="icon-options">
+                @for (option of iconOptions; track option.id) {
+                  <label class="icon-option" [class.chosen]="form.controls.icon.value === option.id" [title]="option.label"><input type="radio" formControlName="icon" [value]="option.id" [attr.aria-label]="option.label + ' icon'"><app-territory-icon type="" [icon]="option.id" /><span>{{ option.label }}</span></label>
+                }
+                @if (form.controls.icon.value === 'church' || form.controls.icon.value === 'store') {
+                  <label class="icon-option chosen" title="Current legacy icon"><input type="radio" formControlName="icon" [value]="form.controls.icon.value" aria-label="Current legacy icon"><app-territory-icon type="" [icon]="form.controls.icon.value" /><span>Current icon</span></label>
+                }
+              </div></fieldset>
               <label class="field">Owner<select formControlName="ownerGangId"><option value="">Unclaimed</option>@for (gang of store.gangs(); track gang.id) { <option [value]="gang.id">{{ gang.name }}{{ gang.active ? '' : ' (retired)' }}</option> }</select></label>
               <label class="field">Status<select formControlName="status">@for (status of statuses; track status) { <option [value]="status">{{ status }}</option> }</select></label>
+              <label class="field">Map column<select formControlName="column"><option [ngValue]="1">A</option><option [ngValue]="2">B</option><option [ngValue]="3">C</option></select></label>
+              <label class="field">Map row<input type="number" formControlName="row" min="1" max="1000" step="1">@if (form.controls.row.touched && form.controls.row.invalid) { <span class="error">Use a whole row number from 1 to 1000.</span> }</label>
+              <div class="span-2"><button class="icon-button" type="button" title="Assign a random open coordinate" aria-label="Assign a random open coordinate" (click)="randomizePosition()"><svg lucideShuffle [size]="18"></svg></button></div>
               <label class="field span-2">Description<textarea formControlName="description" rows="4"></textarea></label>
               <label class="field span-2">Boon summary<textarea formControlName="boonSummary" rows="3"></textarea></label>
             </div></fieldset>
@@ -213,10 +226,18 @@ import { territorySymbol } from './territory-symbols';
     .ledger-head { display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:.8rem 0; color:var(--amber); }
     .ledger-head h2 { margin:0; font-size:.85rem; text-transform:uppercase; } .ledger-head span { font-size:.65rem; color:var(--muted); }
     table { width:100%; min-width:650px; border-collapse:collapse; table-layout:fixed; font-size:.7rem; }
-    th,td { text-align:left; padding:.65rem .5rem; border-bottom:1px solid var(--line); vertical-align:top; overflow-wrap:anywhere; }
+    th,td { text-align:left; padding:.65rem .5rem; border-bottom:1px solid var(--line); vertical-align:middle; overflow-wrap:anywhere; }
     thead th { color:var(--muted); font-size:.6rem; text-transform:uppercase; font-weight:500; }
-    th:first-child,td:first-child { width:62px; } th:nth-child(2) { width:22%; } th:last-child,td:last-child { width:100px; }
-    .ledger-inspect { font:inherit; text-align:left; color:var(--text); background:transparent; border:0; padding:0; min-height:40px; width:100%; cursor:pointer; overflow-wrap:anywhere; }
+    th:first-child,td:first-child { width:62px; } th:nth-child(2) { width:22%; } th:last-child,td:last-child { width:160px; min-width:160px; white-space:nowrap; }
+    .ledger-inspect { display:flex; align-items:center; gap:.5rem; font:inherit; text-align:left; color:var(--text); background:transparent; border:0; padding:0; width:100%; cursor:pointer; overflow-wrap:anywhere; }
+    .ledger-inspect span { min-width:0; }
+    .icon-picker { padding:0; min-width:0; }
+    .icon-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(86px,1fr)); gap:.45rem; }
+    .icon-option { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:start; gap:.4rem; padding:.6rem .3rem; min-width:0; border:1px solid var(--line); cursor:pointer; background:var(--surface); }
+    .icon-option span { font-size:10px; line-height:1.35; text-align:center; overflow-wrap:anywhere; }
+    .icon-option input { position:absolute; opacity:0; width:1px; height:1px; padding:0; }
+    .icon-option.chosen { border-color:var(--amber); background:color-mix(in srgb,var(--amber) 12%,var(--surface)); color:var(--amber); }
+    .icon-option:has(input:focus-visible) { outline:2px solid var(--amber); outline-offset:2px; }
     .ledger-inspect:hover { color:var(--amber); text-decoration:underline; } .active-row { background:color-mix(in srgb,var(--amber) 6%,transparent); }
     .ledger-owner { display:flex; align-items:baseline; gap:.4rem; } .boon-cell { white-space:pre-wrap; color:var(--muted); } .warning { color:crimson; }
     .owner-dot { flex:0 0 .55rem; height:.55rem; border-radius:50%; background:var(--owner-color); }
@@ -247,11 +268,15 @@ export class SectorMap {
   readonly editingId = signal<string | null>(null);
   readonly purgeId = signal<string | null>(null);
   readonly actionError = signal('');
-  readonly statuses: TerritoryStatus[] = ['UNCLAIMED', 'CONTROLLED', 'CONTESTED', 'RUINED'];
+  readonly statuses: TerritoryStatus[] = ['UNCLAIMED', 'CONTROLLED', 'HOME SETTLEMENT', 'CONTESTED', 'RUINED'];
+  readonly iconOptions = TERRITORY_ICONS;
   readonly form = this.formBuilder.group({
     name: ['', [Validators.required, Validators.pattern(/\S/), Validators.maxLength(160)]],
     zoneType: ['', [Validators.required, Validators.pattern(/\S/), Validators.maxLength(120)]],
-    ownerGangId: [''], status: this.formBuilder.control<TerritoryStatus>('UNCLAIMED'), description: [''], boonSummary: ['']
+    ownerGangId: [''], status: this.formBuilder.control<TerritoryStatus>('UNCLAIMED'), description: [''], boonSummary: [''],
+    column: [1, [Validators.required, Validators.min(1), Validators.max(3), Validators.pattern(/^[1-3]$/)]],
+    row: [1, [Validators.required, Validators.min(1), Validators.max(1000), Validators.pattern(/^\d+$/)]],
+    icon: this.formBuilder.control<TerritoryIconId>('houses', Validators.required)
   });
   readonly filteredTerritories = computed(() => {
     const query = this.search().trim().toLocaleLowerCase();
@@ -298,8 +323,17 @@ export class SectorMap {
   openEditor(territory?: Territory): void {
     if (!this.store.unlocked() || this.store.busy()) return;
     this.editingId.set(territory?.id ?? null);
-    this.form.reset({ name: territory?.name ?? '', zoneType: territory?.zoneType ?? '', ownerGangId: territory?.ownerGangId ?? '', status: territory?.status ?? 'UNCLAIMED', description: territory?.description ?? '', boonSummary: territory?.boonSummary ?? '' });
+    const records = this.store.territories();
+    const position = territory ? resolvedPositions(records)[records.findIndex(record => record.id === territory.id)] : assignTerritoryPosition(records);
+    this.form.reset({ name: territory?.name ?? '', zoneType: territory?.zoneType ?? '', ownerGangId: territory?.ownerGangId ?? '', status: territory?.status ?? 'UNCLAIMED', description: territory?.description ?? '', boonSummary: territory?.boonSummary ?? '', icon: territory?.icon ?? (territory ? territorySymbol(territory.zoneType, []).icon : 'houses'), ...position });
     this.actionError.set(''); this.purgeId.set(null); this.editorOpen.set(true);
+  }
+
+  randomizePosition(): void {
+    const records = structuredClone(this.store.territories());
+    pinTerritoryPositions(records);
+    this.form.patchValue(assignTerritoryPosition(records.filter(record => record.id !== this.editingId())));
+    this.form.markAsDirty();
   }
 
   closeEditor(): void { if (!this.store.busy()) this.editorOpen.set(false); }
@@ -322,13 +356,20 @@ export class SectorMap {
     const id = this.editingId();
     if (id && !this.store.territories().some(territory => territory.id === id)) { this.actionError.set('This territory no longer exists.'); return; }
     const recordId = id ?? crypto.randomUUID();
+    const position = { column: value.column, row: value.row };
+    const positions = resolvedPositions(this.store.territories());
+    if (this.store.territories().some((territory, index) => territory.id !== id && positions[index].column === position.column && positions[index].row === position.row)) {
+      this.actionError.set('That map coordinate is occupied. Choose another column or row.'); return;
+    }
     const success = await this.store.mutate(campaign => {
+      pinTerritoryPositions(campaign.territories);
       const current = campaign.territories.find(territory => territory.id === recordId);
       const ownerGangId = value.ownerGangId || null;
       const historyLog = [...(current?.historyLog ?? [])];
       if (!current) historyLog.push(`${new Date().toISOString()} | Registered; owner: ${this.ownerName(ownerGangId)}.`);
       else if (current.ownerGangId !== ownerGangId) historyLog.push(this.ownershipEntry(current.ownerGangId, ownerGangId));
-      const territory: Territory = { id: recordId, name: value.name.trim(), zoneType: value.zoneType.trim(), ownerGangId, status: value.status, description: value.description.trim(), boonSummary: value.boonSummary.trim(), historyLog };
+      if (current && (current.position?.column !== position.column || current.position?.row !== position.row)) historyLog.push(`${new Date().toISOString()} | Map coordinate: ${String.fromCharCode(64 + position.column)}-${String(position.row).padStart(2, '0')}.`);
+      const territory: Territory = { id: recordId, name: value.name.trim(), zoneType: value.zoneType.trim(), ownerGangId, status: value.status, description: value.description.trim(), boonSummary: value.boonSummary.trim(), historyLog, position, icon: value.icon };
       if (current) campaign.territories[campaign.territories.indexOf(current)] = territory;
       else campaign.territories.push(territory);
     });
@@ -354,7 +395,7 @@ export class SectorMap {
 
   async purge(id: string): Promise<void> {
     if (!this.store.unlocked() || this.store.busy() || this.purgeId() !== id) return;
-    const success = await this.store.mutate(campaign => { campaign.territories = campaign.territories.filter(territory => territory.id !== id); });
+    const success = await this.store.mutate(campaign => { pinTerritoryPositions(campaign.territories); campaign.territories = campaign.territories.filter(territory => territory.id !== id); });
     if (success) { this.selectedId.set(null); this.purgeId.set(null); this.actionError.set(''); }
     else this.actionError.set(this.store.error() || 'The territory was not purged.');
   }

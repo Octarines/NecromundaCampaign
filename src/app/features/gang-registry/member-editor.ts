@@ -29,11 +29,13 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
             <fieldset class="member-fields" [disabled]="busy()">
               <app-card-appearance class="wide" />
               <app-fighter-card class="wide" [member]="cardMember()" [editable]="true" (changed)="updateCard($event)" />
+              <label class="recovery-field"><span>Recovery (REC)</span><span><input type="checkbox" formControlName="recovery"> In recovery</span></label>
+              <label>Advancements<input type="number" formControlName="advancements" min="0" step="1" required></label>
+              <label class="wide">Lasting injuries<textarea formControlName="lastingInjuries" rows="3"></textarea></label>
               <details class="wide"><summary>Portrait and campaign record</summary><div class="campaign-fields">
               <app-portrait-editor class="wide" [name]="form.controls.fighterName.value || 'New fighter'" [config]="portraitDraft()" (configChange)="portraitDraft.set($event)" [disabled]="busy() || !media.unlocked()" />
               <label>Status<select formControlName="status"><option>AT LARGE</option><option>CAPTURED</option><option>TERMINATED</option></select></label>
               <label>Kills<input type="number" formControlName="kills" min="0" step="1" required></label>
-              <label>Advancements<input type="number" formControlName="advancements" min="0" step="1" required></label>
               <label>Bounty override<input type="number" formControlName="customBountyOverride" min="0" step="1" placeholder="Calculated"></label>
               <label class="wide">Crimes<textarea formControlName="crimes" rows="3" placeholder="One crime per line"></textarea></label>
               <label class="wide">Portrait URL<input type="url" formControlName="portraitUrl" placeholder="https://"></label>
@@ -68,6 +70,8 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
     .member-fields { border: 0; margin: 0; padding: 1.25rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; min-width: 0; }
     label { display: grid; align-content: start; gap: .45rem; min-width: 0; }
     input, select, textarea { min-width: 0; width: 100%; max-width: 100%; }
+    .recovery-field > span:last-child { display: flex; align-items: center; gap: .6rem; min-height: 42px; }
+    .recovery-field input { width: 18px; height: 18px; }
     select { background: #171b1b; border: 1px solid #59605e; color: #e4e6df; padding: .65rem; border-radius: 3px; }
     .wide { grid-column: 1 / -1; min-width: 0; }
     summary { cursor: pointer; } .campaign-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem; }
@@ -97,6 +101,8 @@ export class MemberEditorComponent {
   readonly form = new FormGroup({
     fighterName: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)] }),
     title: new FormControl('', { nonNullable: true }),
+    recovery: new FormControl(false, { nonNullable: true }),
+    lastingInjuries: new FormControl('', { nonNullable: true }),
     status: new FormControl<BountyStatus>('AT LARGE', { nonNullable: true }),
     kills: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
     advancements: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),

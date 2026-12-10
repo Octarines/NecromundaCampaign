@@ -1,7 +1,9 @@
-export function territorySymbol(type: string, types: readonly string[]): { icon: string; code: string } {
+import { TerritoryIconId } from '../../models/territory-icon.model';
+
+export function territorySymbol(type: string, types: readonly string[]): { icon: TerritoryIconId; code: string } {
   const normalized = type.trim().toLowerCase();
   const index = [...new Set(types)].sort().indexOf(type);
-  let icon = 'landmark';
+  let icon: TerritoryIconId = 'landmark';
   if (/industrial|slag|furnace|factory|smelt/.test(normalized)) icon = 'factory';
   else if (/chem|lab|medical/.test(normalized)) icon = 'flask';
   else if (/water|sump|reservoir|aquifer/.test(normalized)) icon = 'droplets';

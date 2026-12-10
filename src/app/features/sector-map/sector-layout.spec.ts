@@ -1,9 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { sectorLayout } from './sector-layout';
+import { assignTerritoryPosition, pinTerritoryPositions, resolvedPositions, sectorLayout } from './sector-layout';
 
 const territories = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `territory-${index}` }));
 
 describe('Sector schematic layout', () => {
+  it('uses saved coordinates independently of array order and deletion', () => {
+    const records = [{ id: 'one', position: { column: 3, row: 4 } }, { id: 'two', position: { column: 1, row: 2 } }];
+    expect(sectorLayout(records).nodes[0]).toMatchObject({ x: 400, y: 600, coordinate: 'C-04' });
+    expect(sectorLayout(records.slice().reverse()).nodes[1]).toMatchObject({ x: 400, y: 600, coordinate: 'C-04' });
+    expect(sectorLayout(records.slice(1)).nodes[0].coordinate).toBe('A-02');
+  });
+  it('pins legacy positions and reserves explicitly saved slots', () => {
+    const records = [{ id: 'legacy' }, { id: 'saved', position: { column: 1, row: 1 } }, { id: 'another' }];
+    expect(resolvedPositions(records)).toEqual([{ column: 2, row: 1 }, { column: 1, row: 1 }, { column: 3, row: 1 }]);
+    pinTerritoryPositions(records);
+    expect(resolvedPositions(records.slice(1))).toEqual([{ column: 1, row: 1 }, { column: 3, row: 1 }]);
+  });
+  it('randomizes ties while favoring the farthest open slots', () => {
+    expect(assignTerritoryPosition([], () => 0)).toEqual({ column: 1, row: 1 });
+    expect(assignTerritoryPosition([], () => .999)).toEqual({ column: 3, row: 3 });
+    const records = [{ id: 'center', position: { column: 2, row: 2 } }];
+    expect(assignTerritoryPosition(records, () => 0)).toEqual({ column: 1, row: 1 });
+    expect(assignTerritoryPosition(records, () => .999)).toEqual({ column: 3, row: 3 });
+  });
+  it('fills free slots without overlaps and expands when full', () => {
+    const records: { id: string; position: { column: number; row: number } }[] = [];
+    for (let index = 0; index < 30; index++) records.push({ id: String(index), position: assignTerritoryPosition(records, () => .5) });
+    expect(new Set(records.map(record => `${record.position.column}:${record.position.row}`)).size).toBe(30);
+    expect(Math.max(...records.map(record => record.position.row))).toBe(10);
+  });
   it.each([0, 1, 2, 3, 4, 10, 100, 1000])('fits %i territories within an expanding plot', count => {
     const layout = sectorLayout(territories(count));
     expect(layout.nodes).toHaveLength(count);

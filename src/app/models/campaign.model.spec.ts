@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bountyReward, Bounty, Campaign, emptyCampaign, emptyFighterCard, memberForBounty, resolveBounty, validateCampaign } from './campaign.model';
+import { TERRITORY_ICONS } from './territory-icon.model';
 
 describe('Campaign schema and bounty calculation', () => {
   const bounty: Bounty = { id: 'fighter', fighterName: 'Test', title: '', gangId: null, status: 'AT LARGE', kills: 3, advancements: 2, baseValue: 125, customBountyOverride: null, crimes: [], notableGear: '', notes: '', portraitUrl: '' };
@@ -32,6 +33,28 @@ describe('Campaign schema and bounty calculation', () => {
     expect(restored.gangs[0].members![0].card).toEqual(card);
     expect(restored.wantedBounties[0].card).toEqual(card);
     expect(restored.gangs[0].members![0].card).not.toBe(card);
+  });
+  it('round-trips book roster fields and resolves linked recovery records', () => {
+    const campaign = rosterCampaign();
+    Object.assign(campaign.gangs[0], { wealth: 1800, stash: 'Autogun\nMesh armour', triumphs: [{ triumph: 'Conqueror', progress: '2 / 5' }] });
+    Object.assign(campaign.gangs[0].members![0], { recovery: true, lastingInjuries: 'Hand injury' });
+    Object.assign(campaign.wantedBounties[0], { recovery: 'obsolete snapshot' });
+    const restored = validateCampaign(JSON.parse(JSON.stringify(campaign)));
+    expect(restored.gangs[0]).toMatchObject({ wealth: 1800, stash: 'Autogun\nMesh armour', triumphs: [{ triumph: 'Conqueror', progress: '2 / 5' }] });
+    expect(restored.wantedBounties[0]).toMatchObject({ recovery: true, lastingInjuries: 'Hand injury' });
+  });
+  it('rejects invalid ledger and recovery fields without weakening legacy validation', () => {
+    for (const patch of [{ wealth: -1 }, { wealth: 1.5 }, { wealth: null }, { stash: [] }, { triumphs: null }, { triumphs: [{ triumph: 'Conqueror', progress: 5 }] }]) {
+      const campaign = rosterCampaign();
+      Object.assign(campaign.gangs[0], patch);
+      expect(() => validateCampaign(campaign)).toThrow('gang roster fields');
+    }
+    for (const patch of [{ recovery: 'yes' }, { recovery: null }, { lastingInjuries: [] }]) {
+      const campaign = rosterCampaign();
+      Object.assign(campaign.gangs[0].members![0], patch);
+      expect(() => validateCampaign(campaign)).toThrow('fighter roster fields');
+      expect(() => validateCampaign({ ...emptyCampaign(), wantedBounties: [{ ...bounty, ...patch }] })).toThrow('fighter roster fields');
+    }
   });
   it('rejects malformed fighter cards', () => {
     for (const patch of [{ currentXp: -1 }, { targetXp: 1.5 }, { characteristics: {} }, { skills: null }, { weapons: [{}] }, { weapons: null }]) {
@@ -124,6 +147,22 @@ describe('Campaign schema and bounty calculation', () => {
   it('calculates base value plus kills and advancements', () => { expect(bountyReward(bounty)).toBe(220); });
   it('honors an explicit zero override', () => { expect(bountyReward({ ...bounty, customBountyOverride: 0 })).toBe(0); });
   it('accepts empty dynamic collections', () => { expect(validateCampaign(emptyCampaign()).gangs).toEqual([]); });
+  it('round-trips every selectable territory icon and rejects invalid icon IDs', () => {
+    const territory = { id: 'one', name: 'Zone', zoneType: 'Custom text', ownerGangId: null, status: 'UNCLAIMED' as const, description: '', boonSummary: '', historyLog: [] };
+    expect(TERRITORY_ICONS).toHaveLength(30);
+    expect(new Set(TERRITORY_ICONS.map(icon => icon.id)).size).toBe(30);
+    expect(validateCampaign({ ...emptyCampaign(), territories: [territory] }).territories[0].icon).toBeUndefined();
+    for (const { id } of TERRITORY_ICONS) expect(validateCampaign({ ...emptyCampaign(), territories: [{ ...territory, icon: id }] }).territories[0].icon).toBe(id);
+    for (const icon of [null, '', 'not-an-icon', 1, {}]) expect(() => validateCampaign({ ...emptyCampaign(), territories: [{ ...territory, icon }] })).toThrow('territory icon');
+  });
+  it('validates saved territory positions and rejects duplicate coordinates', () => {
+    const territory = { id: 'one', name: 'Zone', zoneType: 'Mine', ownerGangId: null, status: 'UNCLAIMED' as const, description: '', boonSummary: '', historyLog: [], position: { column: 2, row: 3 } };
+    expect(validateCampaign({ ...emptyCampaign(), territories: [territory] }).territories[0].position).toEqual({ column: 2, row: 3 });
+    for (const position of [null, {}, { column: 0, row: 1 }, { column: 4, row: 1 }, { column: 1, row: 0 }, { column: 1, row: 1.5 }, { column: 1, row: 1001 }, { column: 'A', row: 1 }]) {
+      expect(() => validateCampaign({ ...emptyCampaign(), territories: [{ ...territory, position }] })).toThrow('coordinate');
+    }
+    expect(() => validateCampaign({ ...emptyCampaign(), territories: [territory, { ...territory, id: 'two' }] })).toThrow('unique');
+  });
   it('rejects malformed campaign data', () => { expect(() => validateCampaign({})).toThrow(); });
   it('rejects dangling gang affiliations', () => {
     expect(() => validateCampaign({ ...emptyCampaign(), wantedBounties: [{ ...bounty, gangId: 'missing' }] })).toThrow();

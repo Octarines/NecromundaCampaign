@@ -1,6 +1,6 @@
 import { DOCUMENT, DecimalPipe } from '@angular/common';
 import { Component, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
-import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
+import { AbstractControl, FormArray, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { Campaign, Gang, GangMember, Territory, bountyReward, resolveBounty } from '../../models/campaign.model';
 import { CampaignStore } from '../../services/campaign.store';
 import { GangLogoConfig, fallbackLogo } from '../../models/gang-logo.model';
@@ -11,11 +11,14 @@ import { GangLogoComponent } from '../../shared/logos/gang-logo';
 import { GangLogoEditorComponent } from '../../shared/logos/gang-logo-editor';
 import { MemberEditorComponent } from './member-editor';
 import { FighterCardsComponent } from './fighter-cards';
-import { LucideIdCard, LucidePencil } from '@lucide/angular';
+import { GangRosterComponent } from './gang-roster';
+import { sectorLayout } from '../sector-map/sector-layout';
+import { TerritoryIcon } from '../sector-map/territory-icon';
+import { LucideIdCard, LucidePencil, LucidePlus, LucideTrash2, LucideClipboardList, LucideArchive, LucideArchiveRestore } from '@lucide/angular';
 
 type RegistryFilter = 'active' | 'retired' | 'all';
 type RegistrySort = 'name' | 'territories' | 'reputation' | 'rating';
-type GangDialog = 'edit' | 'retire' | 'reactivate' | 'remove';
+type GangDialog = 'edit' | 'retire' | 'reactivate' | 'remove' | 'remove-fighter';
 
 function wholeNumber(control: AbstractControl): ValidationErrors | null {
   return typeof control.value === 'number' && Number.isSafeInteger(control.value) && control.value >= 0 ? null : { wholeNumber: true };
@@ -28,7 +31,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
 @Component({
   selector: 'app-gang-registry',
   standalone: true,
-  imports: [ReactiveFormsModule, DecimalPipe, GangerPortraitComponent, GangLogoComponent, GangLogoEditorComponent, MemberEditorComponent, FighterCardsComponent, LucideIdCard, LucidePencil],
+  imports: [ReactiveFormsModule, DecimalPipe, GangerPortraitComponent, GangLogoComponent, GangLogoEditorComponent, MemberEditorComponent, FighterCardsComponent, GangRosterComponent, TerritoryIcon, LucideIdCard, LucidePencil, LucidePlus, LucideTrash2, LucideClipboardList, LucideArchive, LucideArchiveRestore],
   host: { '(document:keydown.escape)': 'closeDialog()' },
   template: `
     <header class="page-head">
@@ -57,34 +60,61 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     <section class="registry-grid" aria-label="Registered gangs">
       @for (gang of visibleGangs(); track gang.id) {
         <article class="gang-record" [class.retired]="!gang.active" [style.--gang-color]="gang.colorHex">
+          <div class="record-top">
+          <div class="record-actions" role="group" [attr.aria-label]="gang.name + ' actions'">
+            <button type="button" class="button secondary" aria-label="View gang roster" title="View / print roster" (click)="rosterGangId.set(gang.id)"><svg lucideClipboardList></svg><span>View</span></button>
+            @if (store.unlocked()) {
+              <button type="button" class="button secondary" aria-label="Edit gang" title="Edit gang" [disabled]="store.busy() || saving() || media.busy()" (click)="openEditor(gang)"><svg lucidePencil></svg><span>Edit</span></button>
+              <button type="button" class="button secondary" [attr.aria-label]="gang.active ? 'Retire gang' : 'Reactivate gang'" [title]="gang.active ? 'Retire gang' : 'Reactivate gang'" [disabled]="store.busy() || saving() || media.busy()" (click)="openAction(gang, gang.active ? 'retire' : 'reactivate')">@if (gang.active) { <svg lucideArchive></svg> } @else { <svg lucideArchiveRestore></svg> }<span>{{ gang.active ? 'Retire' : 'Reactivate' }}</span></button>
+              <button type="button" class="button danger" aria-label="Remove gang" title="Remove gang" [disabled]="store.busy() || saving() || media.busy()" (click)="openAction(gang, 'remove')"><svg lucideTrash2></svg><span>Remove</span></button>
+            }
+          </div>
           <div class="record-heading"><div class="gang-logo"><app-gang-logo [config]="media.getLogo(gang.id, gang.name, gang.colorHex)" [name]="gang.name" /></div><div class="gang-identity"><h2>{{ gang.name }}</h2><p>{{ gang.faction || 'Unaffiliated' }} <span aria-hidden="true">/</span> {{ gang.playerName || 'Player unlisted' }}</p></div><span class="chip activity">{{ gang.active ? 'ACTIVE' : 'RETIRED' }}</span></div>
+          </div>
           @if (gang.motto) { <blockquote>{{ gang.motto }}</blockquote> }
           <dl class="gang-metrics">
             <div><dt>Territories</dt><dd>{{ store.territoryCount(gang.id) }}</dd></div>
             <div><dt>Reputation</dt><dd>{{ gang.reputation | number:'1.0-0' }}</dd></div>
             <div><dt>Rating</dt><dd>{{ gang.rating | number:'1.0-0' }}</dd></div>
             <div><dt>Credits</dt><dd>{{ gang.credits | number:'1.0-0' }}</dd></div>
+            <div><dt>Wealth</dt><dd>{{ gang.wealth ?? 0 | number:'1.0-0' }}</dd></div>
           </dl>
-          <div class="holdings"><h3 class="section-label">Owned zones</h3><div class="chips">@for (zone of ownedZones().get(gang.id) ?? []; track zone.id) { <span class="chip" [title]="zone.zoneType + ' / ' + zone.status">{{ zone.name }}</span> } @empty { <span class="muted">No territory holdings</span> }</div></div>
+          <div class="gang-ledger">
+            <section class="stash-summary" aria-label="Stash"><h3 class="section-label">Stash</h3><p [class.muted]="!gang.stash">{{ gang.stash || 'Stash empty' }}</p></section>
+            <section class="triumph-summary" aria-label="Triumphs"><h3 class="section-label">Triumphs</h3>
+              @if (gang.triumphs?.length) {
+                <dl>@for (entry of gang.triumphs; track $index) { <div><dt>{{ entry.triumph || 'Unnamed triumph' }}</dt><dd>{{ entry.progress || '-' }}</dd></div> }</dl>
+              } @else { <p class="muted">No triumphs recorded</p> }
+            </section>
+          </div>
+          <div class="holdings"><h3 class="section-label">Owned zones</h3>
+            @if (ownedZones().get(gang.id)?.length) {
+              <div class="holdings-scroll" role="region" [attr.aria-label]="gang.name + ' owned territories'" tabindex="0">
+                <table class="holdings-table"><thead><tr><th scope="col">Sector</th><th scope="col">Territory</th><th scope="col">Type</th><th scope="col">Boon</th><th scope="col">Status</th></tr></thead>
+                  <tbody>@for (zone of ownedZones().get(gang.id) ?? []; track zone.id) {
+                    <tr><td>{{ territoryCoordinates().get(zone.id) }}</td><th scope="row"><div class="territory-name"><app-territory-icon [type]="zone.zoneType" [icon]="zone.icon" /><span>{{ zone.name }}</span></div>@if (zone.description) { <p class="territory-description">{{ zone.description }}</p> }</th><td>{{ zone.zoneType || 'Unspecified' }}</td><td class="territory-boon">{{ zone.boonSummary || 'None recorded' }}</td><td class="territory-status">{{ zone.status }}</td></tr>
+                  }</tbody>
+                </table>
+              </div>
+            } @else { <span class="muted">No territory holdings</span> }
+          </div>
           <details class="gang-roster">
             <summary>Fighter roster <span class="chip">{{ gang.members?.length ?? 0 }}</span></summary>
             @if (gang.members?.length) {
               <div class="roster-selection"><label><input type="checkbox" [checked]="allSelected(gang)" [indeterminate]="selectedCount(gang) > 0 && !allSelected(gang)" (change)="selectAll(gang, $any($event.target).checked)"> Select all</label><span class="muted">{{ selectedCount(gang) }} selected</span><button type="button" class="button secondary" [disabled]="!selectedCount(gang)" (click)="showCards(gang)"><svg lucideIdCard></svg> View selected cards</button></div>
             }
-            <ul class="member-list">
+            <div class="roster-scroll" role="region" [attr.aria-label]="gang.name + ' fighter roster'" tabindex="0"><table class="member-table"><thead><tr><th scope="col">Fighter / vehicle</th><th scope="col">Type</th><th scope="col">Cost</th><th scope="col">XP<br>Current / next</th><th scope="col">REC</th><th scope="col">Lasting injuries</th><th scope="col" class="campaign-column">Campaign record</th><th scope="col">Actions</th></tr></thead><tbody>
               @for (member of gang.members ?? []; track member.id) {
-                <li class="member-record">
-                  <div class="member-select"><input type="checkbox" [attr.aria-label]="'Select ' + member.fighterName" [checked]="selectedFighters().has(member.id)" (change)="selectFighter(member.id, $any($event.target).checked)"><div class="member-portrait"><app-ganger-portrait [config]="media.get(member.id, member.fighterName, gang.colorHex)" [name]="member.fighterName" /></div></div>
-                  <div class="member-identity"><h3>{{ member.fighterName }}</h3>@if (member.title) { <p>{{ member.title }}</p> }<span class="chip">{{ member.status }}</span><p class="member-stats">{{ member.kills }} kills / {{ member.advancements }} advances / {{ member.baseValue | number:'1.0-0' }} base / {{ memberReward(member) | number:'1.0-0' }} bounty</p></div>
-                  <div class="member-edit"><button type="button" class="button secondary" (click)="showCards(gang, member)"><svg lucideIdCard></svg> View card</button>@if (store.unlocked()) { <button type="button" class="button secondary" [disabled]="store.busy() || saving() || media.busy()" (click)="openMember(gang, member)"><svg lucidePencil></svg> Edit fighter</button> }</div>
-                </li>
-              } @empty { <li class="muted">No fighters registered</li> }
-            </ul>
+                <tr>
+                  <th scope="row"><div class="fighter-cell"><input type="checkbox" [attr.aria-label]="'Select ' + member.fighterName" [checked]="selectedFighters().has(member.id)" (change)="selectFighter(member.id, $any($event.target).checked)"><div class="member-portrait"><app-ganger-portrait [config]="media.get(member.id, member.fighterName, gang.colorHex)" [name]="member.fighterName" /></div><div class="fighter-name"><strong>{{ member.fighterName }}</strong>@if (hasWarrant(gang.id, member.id)) { <span class="chip">{{ member.status }}</span> }</div></div></th>
+                  <td>{{ member.title || '-' }}</td><td>{{ member.baseValue | number:'1.0-0' }}</td><td>{{ member.card?.currentXp ?? 0 }} / {{ member.card?.targetXp ?? 0 }}</td><td>{{ member.recovery ? 'Yes' : '-' }}</td><td class="injuries">{{ member.lastingInjuries || '-' }}</td>
+                  <td class="campaign-column"><span>{{ member.advancements }} advances</span><span>{{ member.kills }} kills / {{ memberReward(member) | number:'1.0-0' }} bounty</span></td>
+                  <td><div class="member-edit"><button type="button" class="icon-button" [attr.aria-label]="'View card for ' + member.fighterName" title="View card" (click)="showCards(gang, member)"><svg lucideIdCard></svg></button>@if (store.unlocked()) { <button type="button" class="icon-button" [attr.aria-label]="'Edit ' + member.fighterName" title="Edit fighter" [disabled]="store.busy() || saving() || media.busy()" (click)="openMember(gang, member)"><svg lucidePencil></svg></button><button type="button" class="icon-button danger" [attr.aria-label]="'Remove fighter ' + member.fighterName" title="Remove fighter" [disabled]="store.busy() || saving() || media.busy()" (click)="openFighterRemoval(gang, member)"><svg lucideTrash2></svg></button> }</div></td>
+                </tr>
+              } @empty { <tr><td colspan="8" class="muted">No fighters registered</td></tr> }
+            </tbody></table></div>
             @if (store.unlocked()) { <button type="button" class="button secondary" [disabled]="store.busy() || saving() || media.busy()" (click)="openMember(gang)">+ Add fighter</button> }
           </details>
-          @if (store.unlocked()) {
-            <footer class="record-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="openEditor(gang)">Edit</button><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="openAction(gang, gang.active ? 'retire' : 'reactivate')">{{ gang.active ? 'Retire' : 'Reactivate' }}</button><button type="button" class="button danger" [disabled]="(store.busy() || saving() || media.busy())" (click)="openAction(gang, 'remove')">Remove</button></footer>
-          }
         </article>
       } @empty {
         <div class="empty-state"><h2>No gangs on this frequency</h2><p>{{ search() ? 'No records match your search.' : 'No ' + (filter() === 'all' ? '' : filter() + ' ') + 'gangs are registered.' }}</p><button type="button" class="button secondary" (click)="resetFilters()">Show all gangs</button></div>
@@ -93,12 +123,13 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
 
     @if (memberGang(); as gang) { <app-member-editor [gang]="gang" [member]="selectedMember()" (closed)="closeMember()" /> }
     @if (cardGang(); as gang) { <app-fighter-cards [gang]="gang" [members]="viewedMembers()" (closed)="cardGang.set(null)" (edit)="editFromCard(gang, $event)" /> }
+    @if (rosterGang(); as gang) { <app-gang-roster [gang]="gang" [territories]="store.territories()" (closed)="rosterGangId.set(null)" /> }
 
     @if (dialog(); as mode) {
       @if (store.unlocked()) {
         <div class="modal-backdrop" (click)="backdropClose($event)">
           <section class="modal registry-modal" role="dialog" aria-modal="true" aria-labelledby="gang-dialog-title" tabindex="-1" id="gang-dialog" (keydown.tab)="trapFocus($event)">
-            <header class="modal-head"><div><p class="eyebrow">Registry administration</p><h2 id="gang-dialog-title">{{ mode === 'edit' ? (selected() ? 'Edit gang' : 'Register gang') : mode === 'remove' ? 'Permanently remove gang' : mode === 'retire' ? 'Retire gang' : 'Reactivate gang' }}</h2></div><button type="button" class="icon-button" aria-label="Close gang dialog" title="Close" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">&#215;</button></header>
+            <header class="modal-head"><div><p class="eyebrow">Registry administration</p><h2 id="gang-dialog-title">{{ mode === 'edit' ? (selected() ? 'Edit gang' : 'Register gang') : mode === 'remove-fighter' ? 'Remove fighter' : mode === 'remove' ? 'Permanently remove gang' : mode === 'retire' ? 'Retire gang' : 'Reactivate gang' }}</h2></div><button type="button" class="icon-button" aria-label="Close gang dialog" title="Close" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">&#215;</button></header>
             @if (mode === 'edit') {
               <form [formGroup]="form" (ngSubmit)="save()">
                 <fieldset class="modal-body form-grid" [disabled]="(store.busy() || saving() || media.busy())">
@@ -114,16 +145,28 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
                   <label class="field">Gang rating<input type="number" formControlName="rating" min="0" step="1" required></label>
                   <label class="field">Credits<input type="number" formControlName="credits" min="0" step="1" required></label>
                   <label class="field">Reputation<input type="number" formControlName="reputation" min="0" step="1" required></label>
+                  <label class="field">Wealth<input type="number" formControlName="wealth" min="0" step="1" required></label>
+                  <label class="field span-2">Stash<textarea formControlName="stash" rows="3"></textarea></label>
+                  <section class="span-2 triumph-editor" formArrayName="triumphs" aria-label="Triumph tracker"><h3 class="section-label">Triumph tracker</h3>
+                    @for (entry of form.controls.triumphs.controls; track entry; let index = $index) {
+                      <div class="triumph-row" [formGroupName]="index"><label class="field">Triumph<input formControlName="triumph"></label><label class="field">Progress<input formControlName="progress"></label><button type="button" class="icon-button" title="Remove triumph" [attr.aria-label]="'Remove triumph ' + (index + 1)" (click)="form.controls.triumphs.removeAt(index)"><svg lucideTrash2></svg></button></div>
+                    }
+                    <button type="button" class="button secondary" (click)="addTriumph()"><svg lucidePlus></svg> Add triumph</button>
+                  </section>
                   <label class="field activity-field"><span>Activity</span><span class="checkbox-label"><input type="checkbox" formControlName="active"> Active gang</span></label>
                   <label class="field span-2">Motto<textarea formControlName="motto" rows="3"></textarea></label>
                   @if (selected()?.active && !form.controls.active.value) { <p class="retirement-warning span-2">Retiring releases every owned zone to UNCLAIMED and records the retirement in each zone's history.</p> }
-                  @if (form.touched && (form.controls.rating.invalid || form.controls.credits.invalid || form.controls.reputation.invalid)) { <p class="field-error span-2" role="alert">Rating, credits and reputation must be nonnegative whole numbers.</p> }
+                  @if (form.touched && (form.controls.rating.invalid || form.controls.credits.invalid || form.controls.reputation.invalid || form.controls.wealth.invalid)) { <p class="field-error span-2" role="alert">Rating, credits, reputation and wealth must be nonnegative whole numbers.</p> }
                 </fieldset>
                 <div class="modal-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">Cancel</button><button type="submit" class="button primary" [disabled]="(store.busy() || saving() || media.busy()) || !media.unlocked() || !media.loaded() || form.invalid">{{ (store.busy() || saving() || media.busy()) ? 'Saving...' : 'Save gang' }}</button></div>
               </form>
             } @else {
               <div class="modal-body confirmation-body">
                 <h3>{{ selected()?.name }}</h3>
+                @if (mode === 'remove-fighter') {
+                  <p>Permanently remove {{ selectedMember()?.fighterName }} from this gang? This action cannot be undone.</p>
+                  @if (hasWarrant(selected()!.id, selectedMember()!.id)) { <p class="field-error" role="alert">This fighter has a linked wanted warrant. Remove that warrant before deleting the fighter.</p> }
+                }
                 @if (mode === 'retire') { <p>The gang remains on record. All {{ store.territoryCount(selected()!.id) }} owned zones will become UNCLAIMED, with a history entry for each release.</p> }
                 @if (mode === 'reactivate') { <p>The gang will return to the active registry. Previously released territory will not be restored.</p> }
                 @if (mode === 'remove') {
@@ -131,7 +174,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
                   @if (removeStep() === 2) { <fieldset [disabled]="(store.busy() || saving() || media.busy())"><label class="field" for="gang-removal-name">Type the exact gang name to confirm<input id="gang-removal-name" [formControl]="removalName" autocomplete="off"></label></fieldset><p class="field-error">This action cannot be undone.</p> }
                 }
               </div>
-              <div class="modal-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">Cancel</button>@if (mode === 'remove' && removeStep() === 1) { <button type="button" class="button danger" [disabled]="(store.busy() || saving() || media.busy())" (click)="removeStep.set(2)">Continue to confirmation</button> } @else { <button type="button" class="button" [class.danger]="mode !== 'reactivate'" [class.primary]="mode === 'reactivate'" [disabled]="(store.busy() || saving() || media.busy()) || (mode === 'remove' && removalName.value !== selected()?.name)" (click)="confirmAction()">{{ (store.busy() || saving() || media.busy()) ? 'Saving...' : mode === 'remove' ? 'Remove permanently' : mode === 'retire' ? 'Confirm retirement' : 'Reactivate gang' }}</button> }</div>
+              <div class="modal-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">Cancel</button>@if (mode === 'remove' && removeStep() === 1) { <button type="button" class="button danger" [disabled]="(store.busy() || saving() || media.busy())" (click)="removeStep.set(2)">Continue to confirmation</button> } @else { <button type="button" class="button" [class.danger]="mode !== 'reactivate'" [class.primary]="mode === 'reactivate'" [disabled]="(store.busy() || saving() || media.busy()) || (mode === 'remove' && removalName.value !== selected()?.name) || (mode === 'remove-fighter' && hasWarrant(selected()!.id, selectedMember()!.id))" (click)="confirmAction()">{{ (store.busy() || saving() || media.busy()) ? 'Saving...' : mode === 'remove-fighter' ? 'Remove fighter' : mode === 'remove' ? 'Remove permanently' : mode === 'retire' ? 'Confirm retirement' : 'Reactivate gang' }}</button> }</div>
             }
             @if (saveError() || (mode === 'edit' && portraitSaveError()) || store.error()) { <p class="dialog-error" role="alert">{{ saveError() || (mode === 'edit' && portraitSaveError()) || store.error() }}</p> }
           </section>
@@ -150,7 +193,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .filter-group button { padding: .7rem .85rem; background: transparent; color: #c5ccc6; border: 0; cursor: pointer; min-height: 42px; }
     .filter-group button.selected { background: #c5d2bd; color: #18201d; }
     .result-count { margin: 1.25rem 0 .75rem; font-size: .8rem; }
-    .registry-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 1.2rem; }
+    .registry-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
     .gang-record { border: 1px solid #414a46; border-top: 3px solid var(--gang-color); background: linear-gradient(120deg, #222928, #1a201f); padding: 1.3rem; border-radius: 4px; min-width: 0; display: flex; flex-direction: column; }
     .gang-record.retired { border-top-style: dashed; }
     .record-heading { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: .8rem; align-items: start; }
@@ -162,11 +205,24 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .gang-identity p span { padding: 0 .25rem; }
     .activity { grid-column: 2; justify-self: start; font-size: .65rem; }
     blockquote { margin: 1.2rem 0 0; color: #d3d4c6; font-style: italic; border-left: 2px solid #626e65; padding-left: .8rem; overflow-wrap: anywhere; }
-    .gang-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-block: 1px solid #3c4741; padding: 1rem 0; margin: 1.2rem 0; gap: .6rem; }
+    .gang-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border-block: 1px solid #3c4741; padding: 1rem 0; margin: 1.2rem 0; gap: .6rem; }
     dt { color: #a7b3ac; font-size: .7rem; overflow-wrap: anywhere; }
     dd { color: #f0eee3; margin: .3rem 0 0; font-size: 1.2rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .holdings { margin-bottom: 1.2rem; }
     .holdings h3 { margin: 0 0 .65rem; }
+    .holdings-scroll { max-width: 100%; overflow-x: auto; }
+    .holdings-table { width: 100%; min-width: 760px; border-collapse: collapse; text-align: left; font-size: .8rem; }
+    .holdings-table th, .holdings-table td { padding: .65rem .5rem; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+    .holdings-table thead th { color: var(--muted); font-size: .7rem; font-weight: 400; }
+    .holdings-table :is(th, td):first-child { min-width: 64px; white-space: nowrap; }
+    .holdings-table :is(th, td):nth-child(3) { min-width: 120px; }
+    .holdings-table .territory-boon { min-width: 200px; }
+    .holdings-table th[scope=row] { width: 28%; font-weight: 400; }
+    .territory-name { display: flex; align-items: center; gap: .5rem; }
+    .territory-name span { min-width: 0; }
+    .holdings-table .territory-description { margin: .4rem 0 0; color: var(--muted); font-size: .75rem; font-weight: 400; white-space: pre-wrap; }
+    .territory-boon { white-space: pre-wrap; }
+    .holdings-table .territory-status { min-width: 160px; white-space: nowrap; }
     .gang-roster { border-top: 1px solid #3c4741; padding-block: .9rem; }
     .gang-roster summary { cursor: pointer; color: #e4e6df; font-size: .85rem; }
     .gang-roster summary .chip { margin-left: .5rem; }
@@ -178,6 +234,32 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .member-identity p { margin: .3rem 0; font-size: .75rem; color: #b7c1ba; }
     .member-identity .chip { font-size: .6rem; }
     .member-edit { grid-column: 2; display: flex; flex-wrap: wrap; gap: .5rem; }
+    .gang-record { container-type: inline-size; }
+    .gang-ledger { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 1rem 1.5rem; margin-bottom: 1.2rem; }
+    .gang-ledger section { min-width: 0; }
+    .gang-ledger h3 { margin: 0 0 .5rem; }
+    .gang-ledger p { margin: 0; font-size: .8rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .triumph-summary dl { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; margin: 0; }
+    .triumph-summary dl > div { display: flex; align-items: stretch; max-width: 100%; min-width: 0; border: 1px solid var(--line); background: color-mix(in srgb, var(--amber) 4%, transparent); }
+    .triumph-summary dt, .triumph-summary dd { margin: 0; font-size: .8rem; line-height: 1.6; white-space: pre-wrap; }
+    .triumph-summary dl dt, .triumph-summary dl dd { display: flex; align-items: center; min-width: 0; padding: .3rem .55rem; overflow-wrap: anywhere; }
+    .triumph-summary dl dd { border-left: 1px solid var(--line); color: var(--text); background: color-mix(in srgb, var(--amber) 6%, transparent); }
+    .roster-scroll { max-width: 100%; overflow-x: auto; margin: .8rem 0; }
+    .member-table { width: 100%; min-width: 1000px; border-collapse: collapse; font-size: .8rem; text-align: left; }
+    .member-table th, .member-table td { padding: .7rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+    .member-table tbody :is(th, td) { vertical-align: middle; }
+    .member-table thead th { color: var(--muted); font-size: .7rem; font-weight: 400; }
+    .member-table th:first-child { width: 25%; }
+    .fighter-cell { display: flex; align-items: center; gap: .6rem; }
+    .fighter-cell strong { min-width: 0; font-weight: 400; }
+    .fighter-name { display: grid; justify-items: start; gap: .35rem; min-width: 0; }
+    .fighter-name .chip { font-size: .65rem; font-weight: 400; }
+    .fighter-cell input { flex-shrink: 0; }
+    .fighter-cell .member-portrait { width: 36px; height: 46px; flex: 0 0 36px; }
+    .member-table .campaign-column { border-left: 1px dashed var(--line); color: var(--muted); font-size: .7rem; min-width: 145px; }
+    .campaign-column > span { display: block; margin-bottom: .35rem; }
+    .injuries { min-width: 130px; white-space: pre-wrap; }
+    .triumph-row { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: .6rem; margin-bottom: .75rem; }
     .member-edit .button, .roster-selection .button { display: inline-flex; gap: .4rem; align-items: center; }
     svg { width: 16px; height: 16px; flex-shrink: 0; }
     .member-select { display: grid; justify-items: center; gap: .5rem; }
@@ -185,7 +267,19 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .roster-selection { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding-top: 1rem; font-size: .75rem; }
     .roster-selection label { display: flex; align-items: center; gap: .4rem; }
     .chips { display: flex; flex-wrap: wrap; gap: .4rem; overflow-wrap: anywhere; }
-    .record-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: auto; padding-top: .9rem; border-top: 1px solid #3c4741; }
+    .record-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; align-items: start; }
+    .record-top .record-heading { grid-column: 1; grid-row: 1; }
+    .record-actions { grid-column: 2; grid-row: 1; display: flex; justify-content: end; align-items: start; gap: .55rem; }
+    .record-actions .button { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; }
+    .record-actions .button span { display: inline-flex; align-items: center; line-height: 1; }
+    .member-edit .danger { color: #efa18e; border-color: #795044; }
+    @container (max-width: 700px) { .record-actions .button { width: 36px; height: 36px; padding: 0; } .record-actions .button span { display: none; } }
+    @container (max-width: 450px) {
+      .record-top { gap: .65rem; }
+      .record-actions { flex-direction: column; }
+      .record-top .record-heading { grid-template-columns: 54px minmax(0, 1fr); gap: .55rem; }
+      .gang-logo { width: 54px; height: 54px; }
+    }
     .registry-grid > .empty-state { grid-column: 1 / -1; }
     .modal-backdrop { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 1rem; background: #080d0bd9; }
     .registry-modal { max-width: 720px; width: min(720px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; background: #202725; color: #e4e6df; border: 1px solid #59655c; border-radius: 6px; box-shadow: 0 20px 70px #0008; }
@@ -226,6 +320,8 @@ export class GangRegistry {
   readonly selectedMember = signal<GangMember | null>(null);
   readonly selectedFighters = signal(new Set<string>());
   readonly cardGang = signal<Gang | null>(null);
+  readonly rosterGangId = signal<string | null>(null);
+  readonly rosterGang = computed(() => this.store.gangs().find(gang => gang.id === this.rosterGangId()) ?? null);
   private readonly cardIds = signal<string[]>([]);
   readonly viewedMembers = computed(() => {
     const gang = this.store.gangs().find(item => item.id === this.cardGang()?.id);
@@ -243,6 +339,9 @@ export class GangRegistry {
   }
   editFromCard(gang: Gang, member: GangMember): void { this.openMember(gang, member); }
   readonly memberReward = (member: GangMember): number => bountyReward({ ...member, gangId: null });
+  hasWarrant(gangId: string, memberId: string): boolean {
+    return this.store.campaign().wantedBounties.some(bounty => bounty.gangId === gangId && bounty.memberId === memberId);
+  }
   private readonly document = inject(DOCUMENT);
   private readonly injector = inject(Injector);
   private returnFocus: HTMLElement | null = null;
@@ -265,6 +364,7 @@ export class GangRegistry {
     }
     return zones;
   });
+  readonly territoryCoordinates = computed(() => new Map(sectorLayout(this.store.territories()).nodes.map(node => [node.id, node.coordinate])));
   readonly visibleGangs = computed(() => {
     const query = this.search().trim().toLowerCase();
     const sort = this.sort();
@@ -284,12 +384,19 @@ export class GangRegistry {
     rating: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
     credits: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
     reputation: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
+    wealth: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
+    stash: new FormControl('', { nonNullable: true }),
+    triumphs: new FormArray<FormGroup<{ triumph: FormControl<string>; progress: FormControl<string> }>>([]),
     motto: new FormControl('', { nonNullable: true }),
     active: new FormControl(true, { nonNullable: true })
   });
 
   setSort(value: string): void {
     if (value === 'name' || value === 'territories' || value === 'reputation' || value === 'rating') { this.sort.set(value); this.descending.set(value !== 'name'); }
+  }
+
+  addTriumph(triumph = '', progress = ''): void {
+    this.form.controls.triumphs.push(new FormGroup({ triumph: new FormControl(triumph, { nonNullable: true }), progress: new FormControl(progress, { nonNullable: true }) }));
   }
 
   resetFilters(): void { this.search.set(''); this.filter.set('all'); }
@@ -301,6 +408,8 @@ export class GangRegistry {
     this.draftId = gang?.id ?? crypto.randomUUID();
     this.logoDraft.set(structuredClone(this.media.getLogo(this.draftId, gang?.name ?? 'New gang', gang?.colorHex ?? '#77918b')));
     this.selected.set(gang ?? null);
+    this.form.controls.triumphs.clear();
+    for (const entry of gang?.triumphs ?? []) this.addTriumph(entry.triumph, entry.progress);
     this.form.reset(gang ?? { name: '', faction: '', playerName: '', colorHex: '#77918b', rating: 0, credits: 0, reputation: 0, motto: '', active: true });
     this.openDialog('edit');
   }
@@ -316,6 +425,13 @@ export class GangRegistry {
     this.memberGang.set(gang);
   }
 
+  openFighterRemoval(gang: Gang, member: GangMember): void {
+    if (!this.store.unlocked() || this.store.busy() || this.saving() || this.media.busy() || this.dialog()) return;
+    this.selected.set(gang);
+    this.selectedMember.set(member);
+    this.openDialog('remove-fighter');
+  }
+
   closeMember(): void { this.memberGang.set(null); this.selectedMember.set(null); }
 
   private openDialog(mode: GangDialog): void {
@@ -327,7 +443,7 @@ export class GangRegistry {
 
   closeDialog(): void {
     if (!this.dialog() || (this.store.busy() || this.saving() || this.media.busy())) return;
-    this.dialog.set(null); this.selected.set(null); this.returnFocus?.focus();
+    this.dialog.set(null); this.selected.set(null); this.selectedMember.set(null); this.returnFocus?.focus();
   }
 
   backdropClose(event: MouseEvent): void { if (event.target === event.currentTarget) this.closeDialog(); }
@@ -369,6 +485,18 @@ export class GangRegistry {
     const gang = this.selected(); const mode = this.dialog();
     if (!gang || !mode || mode === 'edit' || !this.store.unlocked() || (this.store.busy() || this.saving() || this.media.busy())) return;
     if (mode === 'remove' && (this.removeStep() !== 2 || this.removalName.value !== gang.name)) return;
+    if (mode === 'remove-fighter') {
+      const member = this.selectedMember();
+      if (!member) return;
+      await this.write(campaign => {
+        if (campaign.wantedBounties.some(bounty => bounty.gangId === gang.id && bounty.memberId === member.id)) throw new Error('This fighter has a linked wanted warrant. Remove that warrant before deleting the fighter.');
+        const current = campaign.gangs.find(item => item.id === gang.id);
+        if (!current) throw new Error('This gang no longer exists.');
+        current.members = (current.members ?? []).filter(item => item.id !== member.id);
+      });
+      if (!this.dialog()) this.selectFighter(member.id, false);
+      return;
+    }
     await this.write(campaign => {
       const current = campaign.gangs.find(item => item.id === gang.id);
       if (!current) throw new Error('This gang no longer exists. Reopen the registry.');
