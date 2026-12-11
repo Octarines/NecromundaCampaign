@@ -70,6 +70,34 @@ describe('Portrait pixel geometry', () => {
 });
 
 describe('GangerPortraitComponent', () => {
+  it('prefers a portrait URL over generated art and restores generated art when cleared or unavailable', () => {
+    const fixture = TestBed.createComponent(GangerPortraitComponent);
+    fixture.componentRef.setInput('name', 'Mara');
+    fixture.componentRef.setInput('config', plain);
+    fixture.componentRef.setInput('portraitUrl', ' https://example.com/mara.png ');
+    fixture.detectChanges();
+    const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
+    expect(image.getAttribute('src')).toBe('https://example.com/mara.png');
+    expect(image.alt).toBe('Mara portrait');
+    expect(fixture.nativeElement.querySelector('svg')).toBeNull();
+    image.dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('img')).toBeNull();
+    expect(fixture.nativeElement.querySelector('svg')).not.toBeNull();
+    fixture.componentRef.setInput('portraitUrl', 'https://example.com/new.png');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('img')).not.toBeNull();
+    fixture.componentRef.setInput('portraitUrl', '');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('svg')).not.toBeNull();
+  });
+  it.each(['javascript:alert(1)', 'data:image/png;base64,abc', 'not-a-url'])('rejects unsafe or invalid portrait URL %s', portraitUrl => {
+    const fixture = TestBed.createComponent(GangerPortraitComponent);
+    fixture.componentRef.setInput('portraitUrl', portraitUrl);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('img')).toBeNull();
+    expect(fixture.nativeElement.querySelector('svg')).not.toBeNull();
+  });
   it('renders accessible crisp SVG layers and reacts to fallback inputs', () => {
     const fixture = TestBed.createComponent(GangerPortraitComponent);
     fixture.componentRef.setInput('name', 'Mara');

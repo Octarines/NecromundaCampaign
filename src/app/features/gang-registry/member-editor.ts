@@ -2,14 +2,16 @@ import { DOCUMENT } from '@angular/common';
 import { Component, Injector, afterNextRender, computed, inject, input, output, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
-import { BountyStatus, FighterCard, Gang, GangMember, emptyFighterCard } from '../../models/campaign.model';
+import { BountyStatus, CostEntry, StashEquipment, advancementEntries, FighterCard, Gang, GangMember, emptyFighterCard } from '../../models/campaign.model';
 import { PortraitConfig, fallbackPortrait } from '../../models/portrait.model';
 import { CampaignStore } from '../../services/campaign.store';
 import { MediaGistService } from '../../services/media-gist.service';
 import { PortraitSaveService } from '../../services/portrait-save.service';
 import { PortraitEditorComponent } from '../../shared/portraits/portrait-editor';
+import { GangerPortraitComponent } from '../../shared/portraits/ganger-portrait';
 import { FighterCardComponent } from './fighter-card';
 import { CardAppearanceComponent } from './card-appearance';
+import { fighterRank } from '../../models/fighter-rank';
 
 function wholeNumber(control: AbstractControl): ValidationErrors | null {
   return typeof control.value === 'number' && Number.isSafeInteger(control.value) && control.value >= 0 ? null : { wholeNumber: true };
@@ -18,7 +20,7 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
 @Component({
   selector: 'app-member-editor',
   standalone: true,
-  imports: [ReactiveFormsModule, PortraitEditorComponent, FighterCardComponent, CardAppearanceComponent],
+  imports: [ReactiveFormsModule, PortraitEditorComponent, GangerPortraitComponent, FighterCardComponent, CardAppearanceComponent],
   host: { '(document:keydown.escape)': 'close()' },
   template: `
     @if (store.unlocked()) {
@@ -28,12 +30,16 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
           <form [formGroup]="form" (ngSubmit)="save()">
             <fieldset class="member-fields" [disabled]="busy()">
               <app-card-appearance class="wide" />
-              <app-fighter-card class="wide" [member]="cardMember()" [editable]="true" (changed)="updateCard($event)" />
+              <app-fighter-card class="wide" [member]="cardMember()" [editable]="true" [stashEnabled]="true" [stash]="availableStash()" (changed)="updateCard($event)" (stashed)="stashItem($event.kind, $event.row)" (equipped)="equipItem($event)" />
               <label class="recovery-field"><span>Recovery (REC)</span><span><input type="checkbox" formControlName="recovery"> In recovery</span></label>
-              <label>Advancements<input type="number" formControlName="advancements" min="0" step="1" required></label>
+              <label>Advancements<output>{{ advanceDraft().length }}</output></label>
               <label class="wide">Lasting injuries<textarea formControlName="lastingInjuries" rows="3"></textarea></label>
               <details class="wide"><summary>Portrait and campaign record</summary><div class="campaign-fields">
-              <app-portrait-editor class="wide" [name]="form.controls.fighterName.value || 'New fighter'" [config]="portraitDraft()" (configChange)="portraitDraft.set($event)" [disabled]="busy() || !media.unlocked()" />
+              @if (form.controls.portraitUrl.value.trim()) {
+                <div class="wide"><app-ganger-portrait class="url-preview" [portraitUrl]="form.controls.portraitUrl.value" [config]="portraitDraft()" [name]="form.controls.fighterName.value || 'New fighter'" /></div>
+              } @else {
+                <app-portrait-editor class="wide" [name]="form.controls.fighterName.value || 'New fighter'" [config]="portraitDraft()" (configChange)="portraitDraft.set($event)" [disabled]="busy() || !media.unlocked()" />
+              }
               <label>Status<select formControlName="status"><option>AT LARGE</option><option>CAPTURED</option><option>TERMINATED</option></select></label>
               <label>Kills<input type="number" formControlName="kills" min="0" step="1" required></label>
               <label>Bounty override<input type="number" formControlName="customBountyOverride" min="0" step="1" placeholder="Calculated"></label>
@@ -42,6 +48,7 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
               </div></details>
               @if (form.touched && form.invalid) { <p class="error wide" role="alert">Enter a fighter name, nonnegative whole numbers, and an HTTP or HTTPS portrait URL (or leave it blank).</p> }
               @if (!validXp()) { <p class="error wide" role="alert">Current and target XP must be nonnegative whole numbers.</p> }
+              @if (!validCosts()) { <p class="error wide" role="alert">Entry names are required and costs must be nonnegative whole numbers.</p> }
               @if (!media.unlocked()) { <p class="muted wide" role="status">Media locked. Unlock media to save the fighter and portrait.</p> }
             </fieldset>
             @if (error() || saver.error() || store.error() || media.error()) { <p class="error dialog-error" role="alert">{{ error() || saver.error() || store.error() || media.error() }}</p> }
@@ -49,7 +56,7 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
             <footer>
               @if (member()) { <button type="button" class="button danger" [disabled]="busy()" (click)="deleteMember()">{{ confirmDelete() ? 'Confirm deletion' : 'Delete fighter' }}</button> }
               <button type="button" class="button secondary" [disabled]="busy()" (click)="close()">Cancel</button>
-              <button type="submit" class="button primary" [disabled]="busy() || form.invalid || !validXp() || !media.loaded() || !media.unlocked()">{{ saving() ? 'Saving...' : 'Save fighter' }}</button>
+              <button type="submit" class="button primary" [disabled]="busy() || form.invalid || !validXp() || !validCosts() || !media.loaded() || !media.unlocked()">{{ saving() ? 'Saving...' : 'Save fighter' }}</button>
             </footer>
           </form>
         </section>
@@ -74,6 +81,7 @@ function wholeNumber(control: AbstractControl): ValidationErrors | null {
     .recovery-field input { width: 18px; height: 18px; }
     select { background: #171b1b; border: 1px solid #59605e; color: #e4e6df; padding: .65rem; border-radius: 3px; }
     .wide { grid-column: 1 / -1; min-width: 0; }
+    .url-preview { width: 128px; height: 128px; }
     summary { cursor: pointer; } .campaign-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem; }
     .error { color: #f1ada2; font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
     .dialog-error { padding: 0 1.25rem; }
@@ -97,6 +105,12 @@ export class MemberEditorComponent {
   readonly confirmDelete = signal(false);
   readonly portraitDraft = signal<PortraitConfig>(fallbackPortrait('New fighter'));
   readonly cardDraft = signal<FighterCard>(emptyFighterCard());
+  readonly gearDraft = signal<CostEntry[]>([]);
+  readonly advanceDraft = signal<CostEntry[]>([]);
+  readonly stashAdded = signal<StashEquipment[]>([]);
+  readonly stashTaken = signal<StashEquipment[]>([]);
+  readonly availableStash = computed(() => [...(this.gang().stashEquipment ?? []).filter(entry => !this.stashTaken().some(taken => taken.id === entry.id)), ...this.stashAdded()]);
+  readonly validCosts = computed(() => [...this.gearDraft(), ...this.advanceDraft(), ...this.stashAdded()].every(entry => !!entry.name.trim() && Number.isSafeInteger(entry.cost) && entry.cost >= 0) && this.cardDraft().weapons.every(weapon => (weapon.cost === undefined || (Number.isSafeInteger(weapon.cost) && weapon.cost >= 0)) && (!weapon.cost || !!weapon.name.trim())));
   readonly validXp = computed(() => [this.cardDraft().currentXp, this.cardDraft().targetXp].every(value => Number.isSafeInteger(value) && value >= 0));
   readonly form = new FormGroup({
     fighterName: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.pattern(/\S/)] }),
@@ -117,13 +131,35 @@ export class MemberEditorComponent {
   readonly cardMember = computed<GangMember>(() => {
     this.formValues();
     const values = this.form.getRawValue();
-    return { ...values, id: this.draftId, crimes: values.crimes.split('\n'), card: this.cardDraft() };
+    return { ...values, id: this.draftId, advancements: this.advanceDraft().length, wargear: this.gearDraft(), advancementEntries: this.advanceDraft(), crimes: values.crimes.split('\n'), card: this.cardDraft() };
   });
 
   updateCard(member: GangMember): void {
     this.form.patchValue({ fighterName: member.fighterName, title: member.title, baseValue: member.baseValue, notableGear: member.notableGear, notes: member.notes });
     this.form.markAsDirty();
     this.cardDraft.set(member.card ?? emptyFighterCard());
+    this.gearDraft.set(structuredClone(member.wargear ?? this.gearDraft()));
+    this.advanceDraft.set(structuredClone(member.advancementEntries ?? this.advanceDraft()));
+  }
+
+  stashItem(kind: 'weapon' | 'wargear', row: number): void {
+    const weapon = this.cardDraft().weapons[row];
+    const gear = this.gearDraft()[row];
+    if (kind === 'weapon' ? !weapon?.name.trim() : !gear?.name.trim()) return;
+    const entry: StashEquipment = kind === 'weapon' ? { id: crypto.randomUUID(), kind, name: weapon.name, cost: weapon.cost ?? 0, weapon: { ...weapon, cost: weapon.cost ?? 0 } } : { ...gear, kind };
+    this.stashAdded.update(entries => [...entries, entry]);
+    if (kind === 'weapon') this.cardDraft.update(card => ({ ...card, weapons: card.weapons.filter((_, index) => index !== row) }));
+    else this.gearDraft.update(entries => entries.filter((_, index) => index !== row));
+  }
+
+  equipItem(id: string): void {
+    const entry = this.availableStash().find(item => item.id === id);
+    if (!entry) return;
+    if (entry.kind === 'weapon' && entry.weapon) this.cardDraft.update(card => ({ ...card, weapons: [...card.weapons, { ...entry.weapon!, cost: entry.cost }] }));
+    else if (entry.kind === 'wargear') this.gearDraft.update(entries => [...entries, { id: entry.id, name: entry.name, cost: entry.cost }]);
+    else return;
+    if (this.stashAdded().some(item => item.id === id)) this.stashAdded.update(entries => entries.filter(item => item.id !== id));
+    else this.stashTaken.update(entries => [...entries, structuredClone(entry)]);
   }
 
   constructor() {
@@ -132,6 +168,9 @@ export class MemberEditorComponent {
       this.draftId = member?.id ?? crypto.randomUUID();
       if (member) this.form.reset({ ...member, crimes: member.crimes.join('\n') });
       this.cardDraft.set(structuredClone(member?.card ?? emptyFighterCard()));
+      this.gearDraft.set(structuredClone(member?.wargear ?? (member?.notableGear.trim() ? [{ id: crypto.randomUUID(), name: member.notableGear, cost: 0 }] : [])));
+      this.advanceDraft.set(structuredClone(member ? advancementEntries(member) : []));
+      this.form.controls.notableGear.setValue('');
       this.portraitDraft.set(structuredClone(this.media.get(this.draftId, member?.fighterName ?? 'New fighter', this.gang().colorHex)));
       this.document.querySelector<HTMLInputElement>('#member-dialog [aria-label="Card fighter name"]')?.focus();
     }, { injector: this.injector });
@@ -159,9 +198,10 @@ export class MemberEditorComponent {
     this.form.markAllAsTouched();
     if (this.form.invalid || !this.draftId || this.busy() || !this.store.unlocked() || !this.media.unlocked() || !this.media.loaded()) return;
     const values = this.form.getRawValue();
-    const card = this.cardDraft();
+    const card = { ...this.cardDraft(), targetXp: fighterRank(this.cardDraft().currentXp).targetXp ?? 0 };
+    if (!this.validCosts()) { this.error.set('Entry names are required and costs must be nonnegative whole numbers.'); return; }
     if (![card.currentXp, card.targetXp].every(value => Number.isSafeInteger(value) && value >= 0)) { this.error.set('Current and target XP must be nonnegative whole numbers.'); return; }
-    const member: GangMember = { ...values, card: structuredClone(card), id: this.draftId, fighterName: values.fighterName.trim(), title: values.title.trim(), crimes: values.crimes.split('\n').map(crime => crime.trim()).filter(Boolean), notableGear: values.notableGear.trim(), notes: values.notes.trim(), portraitUrl: values.portraitUrl.trim() };
+    const member: GangMember = { ...values, advancements: this.advanceDraft().length, wargear: structuredClone(this.gearDraft()), advancementEntries: structuredClone(this.advanceDraft()), card: structuredClone(card), id: this.draftId, fighterName: values.fighterName.trim(), title: values.title.trim(), crimes: values.crimes.split('\n').map(crime => crime.trim()).filter(Boolean), notableGear: values.notableGear.trim(), notes: values.notes.trim(), portraitUrl: values.portraitUrl.trim() };
     const gangId = this.gang().id;
     const editing = !!this.member();
     this.error.set(''); this.saving.set(true);
@@ -173,6 +213,17 @@ export class MemberEditorComponent {
         const members = gang.members ??= [];
         const index = members.findIndex(item => item.id === member.id);
         if (editing && index < 0) throw new Error('This fighter no longer exists. Reopen the roster.');
+        if (this.stashAdded().length || this.stashTaken().length) {
+          const stash = gang.stashEquipment ?? [];
+          const alreadyApplied = JSON.stringify(members[index]) === JSON.stringify(member)
+            && this.stashAdded().every(added => stash.some(entry => JSON.stringify(entry) === JSON.stringify(added)))
+            && this.stashTaken().every(taken => !stash.some(entry => entry.id === taken.id) || this.stashAdded().some(added => added.id === taken.id));
+          if (!alreadyApplied) {
+            if (editing && JSON.stringify(members[index]) !== JSON.stringify(this.member())) throw new Error('This fighter changed. Reopen the fighter before transferring equipment.');
+            if (this.stashTaken().some(taken => !stash.some(entry => entry.id === taken.id && JSON.stringify(entry) === JSON.stringify(taken)))) throw new Error('Stash equipment changed. Reopen the fighter before transferring it.');
+            gang.stashEquipment = [...stash.filter(entry => !this.stashTaken().some(taken => taken.id === entry.id)), ...structuredClone(this.stashAdded())];
+          }
+        }
         if (index >= 0) members[index] = member;
         else members.push(member);
       }, member.id, this.portraitDraft());

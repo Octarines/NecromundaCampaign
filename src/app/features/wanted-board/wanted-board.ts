@@ -1,6 +1,6 @@
 import { DOCUMENT, DecimalPipe } from '@angular/common';
 import { Component, Injector, OnDestroy, afterNextRender, computed, inject, signal } from '@angular/core';
-import { Bounty, BountyStatus, Campaign, GangMember, bountyReward } from '../../models/campaign.model';
+import { Bounty, BountyStatus, Campaign, GangMember, advancementCount, bountyReward, fighterValue } from '../../models/campaign.model';
 import { CampaignStore } from '../../services/campaign.store';
 import { MediaGistService } from '../../services/media-gist.service';
 import { GangerPortraitComponent } from '../../shared/portraits/ganger-portrait';
@@ -30,12 +30,16 @@ import { GangerPortraitComponent } from '../../shared/portraits/ganger-portrait'
           <div class="wanted-word">WANTED</div>
           <p class="poster-deck">By order of the campaign arbitrator</p>
           <div class="portrait-frame">
-            <app-ganger-portrait [config]="media.get(bounty.memberId || bounty.id, bounty.fighterName, store.gangColor(bounty.gangId))" [name]="bounty.fighterName" />
+            <app-ganger-portrait [portraitUrl]="bounty.portraitUrl" [config]="media.get(bounty.memberId || bounty.id, bounty.fighterName, store.gangColor(bounty.gangId))" [name]="bounty.fighterName" />
             <span class="status-stamp" [class.closed-warrant]="bounty.status !== 'AT LARGE'">{{ bounty.status }}</span>
           </div>
           <div class="subject-block"><h2>{{ bounty.fighterName }}</h2>@if (bounty.title) { <p class="fighter-title">{{ bounty.title }}</p> }<span class="gang-tag poster-gang"><i [style.background-color]="store.gangColor(bounty.gangId)" aria-hidden="true"></i>{{ bounty.gangId ? store.gangName(bounty.gangId) : 'Unaffiliated' }}</span></div>
-          <div class="reward-block"><span class="reward-label">{{ bounty.status === 'AT LARGE' ? 'Reward offered' : 'Warrant value' }}</span><strong>{{ reward(bounty) | number:'1.0-0' }} <small>CR</small></strong><span class="reward-calculation">{{ bounty.customBountyOverride !== null ? 'Arbitrator override' : 'Base ' + bounty.baseValue + ' + ' + bounty.kills + ' kills × 25 + ' + bounty.advancements + ' advances × 10' }}</span></div>
-          <div class="poster-details"><section class="charges"><h3>Known crimes</h3>@if (bounty.crimes.length) { <ul>@for (crime of bounty.crimes; track $index) { <li>{{ crime }}</li> }</ul> } @else { <p>Charges sealed</p> }</section><dl class="subject-stats"><div><dt>Confirmed kills</dt><dd>{{ bounty.kills | number:'1.0-0' }}</dd></div><div><dt>Advancements</dt><dd>{{ bounty.advancements | number:'1.0-0' }}</dd></div></dl><section><h3>Notable gear</h3><p>{{ bounty.notableGear || 'No equipment recorded' }}</p></section><section><h3>Field notes</h3><p>{{ bounty.notes || 'No additional intelligence' }}</p></section></div>
+          <div class="reward-block"><span class="reward-label">{{ bounty.status === 'AT LARGE' ? 'Reward offered' : 'Warrant value' }}</span><strong>{{ reward(bounty) | number:'1.0-0' }} <small>CR</small></strong><span class="reward-calculation">{{ bounty.customBountyOverride !== null ? 'Arbitrator override' : 'Fighter value ' + fighterValue(bounty) + ' + ' + bounty.kills + ' kills × 25 + ' + advancementCount(bounty) + ' advances × 10' }}</span></div>
+          <div class="poster-details"><section class="charges"><h3>Known crimes</h3>@if (bounty.crimes.length) { <ul>@for (crime of bounty.crimes; track $index) { <li>{{ crime }}</li> }</ul> } @else { <p>Charges sealed</p> }</section><dl class="subject-stats"><div><dt>Confirmed kills</dt><dd>{{ bounty.kills | number:'1.0-0' }}</dd></div><div><dt>Advancements</dt><dd>{{ advancementCount(bounty) | number:'1.0-0' }}</dd></div></dl><section><h3>Notable gear</h3>
+            @for (entry of bounty.wargear ?? []; track entry.id) { <p>{{ entry.name }}</p> }
+            @if (bounty.notableGear) { <p>{{ bounty.notableGear }}</p> }
+            @if (!bounty.wargear?.length && !bounty.notableGear) { <p>No equipment recorded</p> }
+          </section><section><h3>Field notes</h3><p>{{ bounty.notes || 'No additional intelligence' }}</p></section></div>
           <div class="poster-footnote">Warrant authority // {{ store.campaign().meta.campaignTitle }}</div>
           <footer class="poster-actions board-controls"><button type="button" class="button secondary" [disabled]="printing()" (click)="printPosters(bounty.id)" [attr.aria-label]="'Print poster for ' + bounty.fighterName">Print poster</button>@if (store.unlocked()) { <button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="openEditor(bounty)">Edit</button><button type="button" class="button danger" [disabled]="(store.busy() || saving() || media.busy())" (click)="openDelete(bounty)">Delete</button> }</footer>
         </article>
@@ -55,7 +59,7 @@ import { GangerPortraitComponent } from '../../shared/portraits/ganger-portrait'
                   @if (selected(); as bounty) { <label class="field span-2">Warrant ID<input [value]="bounty.id" readonly></label> }
                   <label class="field">Gang<select id="wanted-fighter" [value]="rosterGangId()" (change)="selectGang($any($event.target).value)"><option value="">Select gang</option>@for (gang of store.gangs(); track gang.id) { <option [value]="gang.id">{{ gang.name }}</option> }</select></label>
                   <label class="field">Gang member<select [value]="rosterMemberId()" (change)="rosterMemberId.set($any($event.target).value)"><option value="">Select ganger</option>@for (member of rosterMembers(); track member.id) { <option [value]="member.id">{{ member.fighterName }}</option> }</select></label>
-                  @if (rosterMember(); as member) { <div class="roster-preview span-2"><app-ganger-portrait [config]="media.get(member.id, member.fighterName, store.gangColor(rosterGangId()))" [name]="member.fighterName" /><div><h3>{{ member.fighterName }}</h3><p>{{ member.title }}</p><p>{{ member.status }} / {{ member.kills }} kills / {{ member.advancements }} advances</p><strong>{{ memberReward(member) }} CR</strong><p>{{ member.crimes.join(', ') }}</p><p>{{ member.notableGear }}</p><p>{{ member.notes }}</p></div></div> }
+                  @if (rosterMember(); as member) { <div class="roster-preview span-2"><app-ganger-portrait [portraitUrl]="member.portraitUrl" [config]="media.get(member.id, member.fighterName, store.gangColor(rosterGangId()))" [name]="member.fighterName" /><div><h3>{{ member.fighterName }}</h3><p>{{ member.title }}</p><p>{{ member.status }} / {{ member.kills }} kills / {{ advancementCount(member) }} advances</p><strong>{{ memberReward(member) }} CR</strong><p>{{ member.crimes.join(', ') }}</p>@for (entry of member.wargear ?? []; track entry.id) { <p>{{ entry.name }}</p> }<p>{{ member.notableGear }}</p><p>{{ member.notes }}</p></div></div> }
                   @if (!rosterMembers().length) { <p class="muted span-2">No members in this roster. <a href="#/gangs">Open gang registry</a></p> }
                   @if (selected() && !selected()?.memberId) { <p class="muted span-2">Legacy warrant: select a roster member to link this record. The original remains unchanged until saved.</p> }
                 </fieldset>
@@ -164,6 +168,8 @@ import { GangerPortraitComponent } from '../../shared/portraits/ganger-portrait'
   `
 })
 export class WantedBoard implements OnDestroy {
+  readonly fighterValue = fighterValue;
+  readonly advancementCount = advancementCount;
   readonly store = inject(CampaignStore);
   readonly media = inject(MediaGistService);
   private draftId = '';
@@ -186,7 +192,7 @@ export class WantedBoard implements OnDestroy {
   readonly rosterMemberId = signal('');
   readonly rosterMembers = computed(() => this.store.gang(this.rosterGangId())?.members ?? []);
   readonly rosterMember = computed(() => this.rosterMembers().find(member => member.id === this.rosterMemberId()));
-  readonly memberReward = (member: GangMember): number => member.customBountyOverride ?? member.baseValue + member.kills * 25 + member.advancements * 10;
+  readonly memberReward = (member: GangMember): number => bountyReward({ ...member, gangId: null });
   selectGang(id: string): void { this.rosterGangId.set(id); this.rosterMemberId.set(''); }
   readonly atLargeCount = computed(() => this.store.bounties().filter(bounty => bounty.status === 'AT LARGE').length);
   readonly totalReward = computed(() => this.store.bounties().filter(bounty => bounty.status === 'AT LARGE').reduce((total, bounty) => total + bountyReward(bounty), 0));

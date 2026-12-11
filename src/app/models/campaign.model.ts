@@ -20,6 +20,7 @@ export interface Gang {
   active: boolean;
   wealth?: number;
   stash?: string;
+  stashEquipment?: StashEquipment[];
   triumphs?: { triumph: string; progress: string }[];
   members?: GangMember[];
 }
@@ -42,6 +43,7 @@ export type BountyStatus = 'AT LARGE' | 'CAPTURED' | 'TERMINATED';
 export const FIGHTER_CHARACTERISTICS = ['M', 'WS', 'BS', 'S', 'T', 'W', 'I', 'A', 'Sv', 'Ld', 'Cl', 'Wil', 'Int'] as const;
 export type FighterCharacteristic = typeof FIGHTER_CHARACTERISTICS[number];
 export interface FighterWeapon {
+  cost?: number;
   name: string;
   shortRange: string;
   longRange: string;
@@ -64,6 +66,8 @@ export function emptyFighterCard(): FighterCard {
   return { characteristics: Object.fromEntries(FIGHTER_CHARACTERISTICS.map(key => [key, ''])) as Record<FighterCharacteristic, string>, weapons: Array.from({ length: 4 }, emptyFighterWeapon), skills: '', currentXp: 0, targetXp: 0 };
 }
 export interface GangMember {
+  wargear?: CostEntry[];
+  advancementEntries?: CostEntry[];
   id: string;
   fighterName: string;
   title: string;
@@ -84,6 +88,38 @@ export interface GangMember {
 export interface Bounty extends GangMember {
   gangId: string | null;
   memberId?: string | null;
+}
+
+export interface CostEntry {
+  id: string;
+  name: string;
+  cost: number;
+}
+
+export interface StashEquipment extends CostEntry {
+  kind: 'weapon' | 'wargear' | 'other';
+  weapon?: FighterWeapon;
+}
+
+export function advancementEntries(member: GangMember): CostEntry[] {
+  return member.advancementEntries ?? Array.from({ length: member.advancements }, (_, index) => ({ id: `${member.id}-advancement-${index}`, name: `Advancement ${index + 1}`, cost: 0 }));
+}
+
+export function advancementCount(member: GangMember): number {
+  return member.advancementEntries?.length ?? member.advancements;
+}
+
+export function fighterValue(member: GangMember): number {
+  return member.baseValue + (member.card?.weapons ?? []).reduce((total, entry) => total + (entry.cost ?? 0), 0)
+    + [...(member.wargear ?? []), ...(member.advancementEntries ?? [])].reduce((total, entry) => total + entry.cost, 0);
+}
+
+export function gangRating(gang: Gang): number {
+  return (gang.members ?? []).reduce((total, member) => total + fighterValue(member), 0);
+}
+
+export function gangWealth(gang: Gang): number {
+  return gangRating(gang) + (gang.stashEquipment ?? []).reduce((total, entry) => total + entry.cost, 0);
 }
 
 export type DispatchType = 'battle-report' | 'hive-rumour';
@@ -120,7 +156,7 @@ export function emptyCampaign(): Campaign {
 }
 
 export function bountyReward(bounty: Bounty): number {
-  return bounty.customBountyOverride ?? bounty.baseValue + bounty.kills * 25 + bounty.advancements * 10;
+  return bounty.customBountyOverride ?? fighterValue(bounty) + bounty.kills * 25 + advancementCount(bounty) * 10;
 }
 
 export function memberForBounty(campaign: Campaign, bounty: Bounty): GangMember | undefined {
@@ -149,16 +185,23 @@ export function validateCampaign(value: unknown): Campaign {
   const bounties = value['wantedBounties'] as unknown[];
   const dispatches = value['voxDispatches'] as unknown[];
   if (!gangs.every(item => record(item) && fields(item, ['id', 'name', 'faction', 'playerName', 'colorHex', 'motto']) && /^#[\da-f]{6}$/i.test(item['colorHex'] as string) && ['rating', 'credits', 'reputation'].every(key => numeric(item[key])) && typeof item['active'] === 'boolean')) throw new Error('Invalid gang record or banner color.');
-  const card = (item: unknown) => item === undefined || (record(item) && record(item['characteristics']) && fields(item['characteristics'], [...FIGHTER_CHARACTERISTICS]) && text(item['skills']) && ['currentXp', 'targetXp'].every(key => numeric(item[key]) && Number.isSafeInteger(item[key])) && Array.isArray(item['weapons']) && item['weapons'].every(weapon => record(weapon) && fields(weapon, ['name', 'shortRange', 'longRange', 'strength', 'armourPiercing', 'damage', 'traits'])));
+  const cost = (candidate: unknown) => numeric(candidate) && Number.isSafeInteger(candidate);
+  const weapon = (item: unknown) => record(item) && fields(item, ['name', 'shortRange', 'longRange', 'strength', 'armourPiercing', 'damage', 'traits']) && (item['cost'] === undefined || cost(item['cost']));
+  const entries = (item: unknown) => item === undefined || (Array.isArray(item) && item.every(entry => record(entry) && text(entry['id']) && !!entry['id'] && text(entry['name']) && cost(entry['cost'])) && new Set(item.map(entry => entry['id'])).size === item.length);
+  const card = (item: unknown) => item === undefined || (record(item) && record(item['characteristics']) && fields(item['characteristics'], [...FIGHTER_CHARACTERISTICS]) && text(item['skills']) && ['currentXp', 'targetXp'].every(key => numeric(item[key]) && Number.isSafeInteger(item[key])) && Array.isArray(item['weapons']) && item['weapons'].every(weapon));
   const fighter = (item: unknown) => record(item) && card(item['card']) && fields(item, ['id', 'fighterName', 'title', 'notableGear', 'notes', 'portraitUrl']) && ['AT LARGE', 'CAPTURED', 'TERMINATED'].includes(String(item['status'])) && ['kills', 'advancements', 'baseValue'].every(key => numeric(item[key])) && (item['customBountyOverride'] === null || numeric(item['customBountyOverride'])) && strings(item['crimes']) && (!(item['portraitUrl'] as string) || /^https?:\/\//i.test(item['portraitUrl'] as string));
   const memberIds = new Set<string>();
+  const inventory = (item: unknown) => record(item) && entries(item['wargear']) && entries(item['advancementEntries']);
   const rosterFields = (item: unknown) => record(item) && (item['recovery'] === undefined || typeof item['recovery'] === 'boolean') && (item['lastingInjuries'] === undefined || text(item['lastingInjuries']));
   if (!gangs.every(item => record(item) && (item['wealth'] === undefined || (numeric(item['wealth']) && Number.isSafeInteger(item['wealth']))) && (item['stash'] === undefined || text(item['stash'])) && (item['triumphs'] === undefined || (Array.isArray(item['triumphs']) && item['triumphs'].every(entry => record(entry) && fields(entry, ['triumph', 'progress'])))))) throw new Error('Invalid gang roster fields.');
   for (const candidate of gangs) {
     const gang = candidate as Record<string, unknown>;
+    if (!entries(gang['stashEquipment']) || (Array.isArray(gang['stashEquipment']) && !gang['stashEquipment'].every(entry => record(entry) && (entry['kind'] === 'wargear' || entry['kind'] === 'other' || (entry['kind'] === 'weapon' && weapon(entry['weapon']) && record(entry['weapon']) && entry['weapon']['cost'] === entry['cost']))))) throw new Error('Invalid stash equipment.');
     if (gang['members'] === undefined) gang['members'] = [];
     if (!Array.isArray(gang['members']) || !gang['members'].every(fighter)) throw new Error('Invalid gang member record. Portrait URLs must use HTTP or HTTPS.');
     if (!gang['members'].every(rosterFields)) throw new Error('Invalid fighter roster fields.');
+    if (!gang['members'].every(inventory)) throw new Error('Invalid fighter cost entries.');
+    for (const member of gang['members']) if (Array.isArray(member['advancementEntries'])) member['advancements'] = member['advancementEntries'].length;
     const ids = gang['members'].map(member => member['id']);
     if (ids.some(id => !id) || new Set(ids).size !== ids.length) throw new Error('Member IDs must be nonempty and unique within each gang.');
     for (const id of ids) {
@@ -190,6 +233,8 @@ export function validateCampaign(value: unknown): Campaign {
   }
   if (!bounties.every(item => fighter(item) && record(item) && affiliation(item['gangId']))) throw new Error('Invalid bounty record. Portrait URLs must use HTTP or HTTPS.');
   if (!bounties.every(rosterFields)) throw new Error('Invalid fighter roster fields.');
+  if (!bounties.every(inventory)) throw new Error('Invalid fighter cost entries.');
+  for (const bounty of bounties) if (record(bounty) && Array.isArray(bounty['advancementEntries'])) bounty['advancements'] = bounty['advancementEntries'].length;
   if (!dispatches.every(item => record(item) && fields(item, ['id', 'cycleLabel', 'date', 'headline', 'subhead', 'body', 'mvpFighterName']) && Number.isFinite(Date.parse(item['date'] as string)) && strings(item['involvedGangIds']) && item['involvedGangIds'].every(id => gangIds.has(id)))) throw new Error('Invalid dispatch record or gang reference.');
   if (!dispatches.every(item => record(item) && (item['type'] === undefined || item['type'] === 'battle-report' || item['type'] === 'hive-rumour'))) throw new Error('Invalid dispatch type.');
   for (const list of [gangs, territories, bounties, dispatches]) {

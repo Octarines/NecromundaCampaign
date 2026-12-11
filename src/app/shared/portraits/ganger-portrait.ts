@@ -1,4 +1,4 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, computed, input, signal } from '@angular/core';
 import { fallbackPortrait, PortraitConfig, validatePortrait } from '../../models/portrait.model';
 
 export interface PixelRect {
@@ -293,6 +293,9 @@ export function buildPortraitLayers(value: PortraitConfig): readonly PortraitLay
 @Component({
   selector: 'app-ganger-portrait',
   template: `
+    @if (imageUrl() && failedUrl() !== imageUrl()) {
+      <img [src]="imageUrl()" [alt]="name() + ' portrait'" referrerpolicy="no-referrer" (error)="failedUrl.set(imageUrl())">
+    } @else {
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" shape-rendering="crispEdges" role="img" [attr.aria-label]="name() + ' portrait'">
       <title>{{ name() }} portrait</title>
       @for (layer of layers(); track layer.name) {
@@ -303,14 +306,24 @@ export function buildPortraitLayers(value: PortraitConfig): readonly PortraitLay
         </g>
       }
     </svg>
+    }
   `,
   styles: `
     :host { display: inline-block; width: 100%; height: 100%; aspect-ratio: 1; line-height: 0; }
     svg { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+    img { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: auto; }
   `
 })
 export class GangerPortraitComponent {
   readonly config = input<PortraitConfig | null | undefined>(null);
+  readonly portraitUrl = input('');
+  readonly failedUrl = signal('');
+  readonly imageUrl = computed(() => {
+    try {
+      const url = new URL(this.portraitUrl().trim());
+      return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+    } catch { return ''; }
+  });
   readonly name = input('Unknown');
   readonly accentColor = input('#e5b35d');
   readonly resolvedConfig = computed(() => this.config() ?? fallbackPortrait(this.name(), this.accentColor()));

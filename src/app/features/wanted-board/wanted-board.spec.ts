@@ -112,6 +112,29 @@ describe('Wanted board roster selection', () => {
     expect(fixture.nativeElement.querySelector('.subject-block h2').textContent).toBe(member.fighterName);
   });
 
+  it('keeps structured costs, advances and gear consistent across the poster and warrant preview', async () => {
+    const fighter: GangMember = { ...member, wargear: [{ id: 'gear', name: 'Respirator', cost: 15 }], advancementEntries: [{ id: 'first', name: 'Strength', cost: 20 }, { id: 'second', name: 'Toughness', cost: 25 }] };
+    campaign.update(value => ({ ...value, gangs: [{ ...value.gangs[0], members: [fighter] }], wantedBounties: [{ ...member, id: 'warrant', gangId: 'iron', memberId: member.id }] }));
+    const fixture = TestBed.createComponent(WantedBoard);
+    selectMember(fixture.componentInstance);
+    await fixture.whenStable();
+    const element = fixture.nativeElement as HTMLElement;
+    expect(element.querySelector('.reward-calculation')?.textContent).toContain('Fighter value 160 + 2 kills');
+    expect(element.querySelector('.reward-calculation')?.textContent).toContain('2 advances');
+    expect(element.querySelector('.subject-stats div:last-child dd')?.textContent).toBe('2');
+    for (const selector of ['.poster-details', '.roster-preview']) {
+      expect(element.querySelector(selector)?.textContent).toContain('Respirator');
+      expect(element.querySelector(selector)?.textContent).toContain('Autogun');
+    }
+    expect(element.querySelector('.roster-preview')?.textContent).toContain('2 advances');
+    expect(element.querySelector('.roster-preview strong')?.textContent).toBe('230 CR');
+    expect(element.querySelector('.reward-block strong')?.textContent).toContain('230');
+    campaign.update(value => ({ ...value, gangs: [{ ...value.gangs[0], members: [{ ...fighter, customBountyOverride: 777 }] }] }));
+    await fixture.whenStable();
+    expect(element.querySelector('.reward-calculation')?.textContent).toBe('Arbitrator override');
+    expect(element.querySelector('.roster-preview strong')?.textContent).toBe('777 CR');
+  });
+
   it.each(['no-selection', 'locked', 'busy', 'saving', 'closed-dialog'] as const)('does not save with %s', async reason => {
     const board = TestBed.createComponent(WantedBoard).componentInstance;
     selectMember(board);

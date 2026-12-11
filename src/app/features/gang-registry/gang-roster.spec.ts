@@ -31,23 +31,33 @@ describe('Gang roster', () => {
   it('renders all summary and fighter fields using roster rather than bounty values', async () => {
     const element = await render(gang, [territory, { ...territory, id: 'other', name: 'Enemy settlement', ownerGangId: 'other-gang' }]);
     const summary = element.querySelector('.gang-summary')!;
-    for (const value of ['Sump Saints', 'House Cawdor', '1280', '85', '9', '1765', 'Ore workings', 'Conqueror', '3 / 5 territories', 'Spare autogun\n120 rounds']) expect(summary.textContent).toContain(value);
+    for (const value of ['Sump Saints', 'House Cawdor', '150', '85', '9', 'Ore workings', 'Conqueror', '3 / 5 territories', 'Spare autogun\n120 rounds']) expect(summary.textContent).toContain(value);
     expect(summary.textContent).not.toContain('Enemy settlement');
     expect(Array.from(summary.querySelectorAll('.triumphs th')).map(cell => cell.textContent)).toEqual(['Triumph', 'Progress']);
     const row = element.querySelector('.fighters tbody tr')!;
-    expect(Array.from(row.querySelectorAll('td')).map(cell => cell.textContent?.trim())).toEqual(['Ash of the Sump', 'Champion', '150', '7', '12', 'Yes', 'Hand injury\nOld battle wound']);
+    expect(Array.from(row.querySelectorAll('td')).map(cell => cell.textContent?.trim())).toEqual(['Ash of the Sump', 'ChampionRookie', '150', '7', '10', 'Yes', 'Hand injury\nOld battle wound']);
     expect(row.querySelector('[aria-label="In recovery"]')).not.toBeNull();
     for (const value of ['CAPTURED', 'Theft', '999', 'Not a lasting injury']) expect(element.textContent).not.toContain(value);
     expect(element.querySelectorAll('.fighters .empty-row')).toHaveLength(15);
   });
 
+  it('renders total fighter value and structured stash alongside legacy stash notes', async () => {
+    const element = await render({ ...gang,
+      stashEquipment: [{ id: 'spare', name: 'Spare mesh', cost: 15, kind: 'wargear' }],
+      members: [{ ...member, wargear: [{ id: 'mesh', name: 'Mesh', cost: 15 }], advancementEntries: [{ id: 'advance', name: 'Strength', cost: 20 }], card: { ...member.card!, weapons: [{ ...emptyFighterCard().weapons[0], name: 'Lasgun', cost: 10 }] } }]
+    });
+    expect(element.querySelector('.fighters tbody tr td:nth-child(3)')?.textContent).toBe('195');
+    expect(element.querySelector('.stash')?.textContent).toContain('Spare mesh / 15 CR');
+    expect(element.querySelector('.stash')?.textContent).toContain(gang.stash);
+  });
+
   it('supplies safe legacy fallbacks without inferring recovery from bounty status', async () => {
     const element = await render({ ...gang, faction: '', wealth: undefined, stash: undefined, triumphs: undefined, members: [{ ...member, title: '', card: undefined, recovery: undefined, lastingInjuries: undefined }] });
-    expect(Array.from(element.querySelectorAll('.gang-stats dd')).map(cell => cell.textContent)).toEqual(['1280', '9', '85', '0']);
+    expect(Array.from(element.querySelectorAll('.gang-stats dd')).map(cell => cell.textContent)).toEqual(['150', '9', '85', '150']);
     expect(element.querySelector('.territories .writing-area')?.textContent?.trim()).toBe('-');
     expect(element.querySelector('.stash p')?.textContent).toBe('-');
     expect(element.querySelector('.triumphs tbody')?.textContent).toBe('--');
-    expect(Array.from(element.querySelectorAll('.fighters tbody tr:first-child td')).map(cell => cell.textContent?.trim())).toEqual(['Ash of the Sump', 'Unspecified', '150', '0', '0', '-', '-']);
+    expect(Array.from(element.querySelectorAll('.fighters tbody tr:first-child td')).map(cell => cell.textContent?.trim())).toEqual(['Ash of the Sump', 'UnspecifiedUnranked', '150', '0', '1', '-', '-']);
     expect(element.querySelector('[aria-label="Not in recovery"]')).not.toBeNull();
     expect(fixture!.componentInstance.territories()).toEqual([]);
   });

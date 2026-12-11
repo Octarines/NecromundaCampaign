@@ -1,8 +1,9 @@
 import { DOCUMENT } from '@angular/common';
 import { Component, DestroyRef, ElementRef, afterNextRender, computed, inject, input, output, viewChild } from '@angular/core';
 import { LucidePrinter, LucideX } from '@lucide/angular';
-import { Gang, GangMember, Territory } from '../../models/campaign.model';
+import { Gang, GangMember, Territory, fighterValue, gangRating, gangWealth } from '../../models/campaign.model';
 import { CardAppearanceComponent, CardAppearanceService } from './card-appearance';
+import { fighterRank } from '../../models/fighter-rank';
 
 @Component({
   selector: 'app-gang-roster',
@@ -31,10 +32,10 @@ import { CardAppearanceComponent, CardAppearanceService } from './card-appearanc
                 <div class="summary-field identity"><h3>Gang name</h3><p>{{ gang().name }}</p></div>
                 <div class="summary-field identity"><h3>Gang type</h3><p>{{ gang().faction || 'Unspecified' }}</p></div>
                 <dl class="gang-stats">
-                  <div><dt>Gang rating</dt><dd>{{ gang().rating }}</dd></div>
+                  <div><dt>Gang rating</dt><dd>{{ gangRating(gang()) }}</dd></div>
                   <div><dt>Reputation</dt><dd>{{ gang().reputation }}</dd></div>
                   <div><dt>Credits</dt><dd>{{ gang().credits }}</dd></div>
-                  <div><dt>Wealth</dt><dd>{{ gang().wealth ?? 0 }}</dd></div>
+                  <div><dt>Wealth</dt><dd>{{ gangWealth(gang()) }}</dd></div>
                 </dl>
                 <section class="summary-field territories"><h3>Territories</h3><div class="writing-area">
                   @for (territory of ownedTerritories(); track territory.id) { <p>{{ territory.name }}</p> } @empty { <p>-</p> }
@@ -44,7 +45,11 @@ import { CardAppearanceComponent, CardAppearanceService } from './card-appearanc
                     <tbody>@for (entry of gang().triumphs ?? []; track $index) { <tr><td>{{ entry.triumph }}</td><td>{{ entry.progress }}</td></tr> } @empty { <tr><td>-</td><td>-</td></tr> }</tbody>
                   </table>
                 </section>
-                <section class="summary-field stash"><h3>Stash</h3><p class="writing-area">{{ gang().stash || '-' }}</p></section>
+                <section class="summary-field stash"><h3>Stash</h3><div class="writing-area">
+                  @if (gang().stash) { <p>{{ gang().stash }}</p> }
+                  @for (entry of gang().stashEquipment ?? []; track entry.id) { <p>{{ entry.name }} / {{ entry.cost }} CR</p> }
+                  @if (!gang().stash && !gang().stashEquipment?.length) { <p>-</p> }
+                </div></section>
               </aside>
               <table class="fighters" [attr.aria-label]="'Fighters and vehicles, page ' + (pageIndex + 1)">
                 <colgroup><col class="fighter-name"><col class="fighter-type"><col class="cost"><col span="2" class="xp"><col class="recovery"><col class="injuries"></colgroup>
@@ -52,8 +57,8 @@ import { CardAppearanceComponent, CardAppearanceService } from './card-appearanc
                 <tbody>
                   @for (member of page; track $index) {
                     <tr [class.empty-row]="!member" [attr.data-member-id]="member?.id">
-                      <td>{{ member?.fighterName }}</td><td>{{ member ? (member.title || 'Unspecified') : '' }}</td><td>{{ member?.baseValue }}</td>
-                      <td>{{ member ? (member.card?.currentXp ?? 0) : '' }}</td><td>{{ member ? (member.card?.targetXp ?? 0) : '' }}</td>
+                      <td>{{ member?.fighterName }}</td><td>@if (member) { {{ member.title || 'Unspecified' }}<br>{{ rank(member.card?.currentXp ?? 0).title }} }</td><td>{{ member ? fighterValue(member) : '' }}</td>
+                      <td>{{ member ? (member.card?.currentXp ?? 0) : '' }}</td><td>{{ member ? (rank(member.card?.currentXp ?? 0).targetXp ?? 'MAX') : '' }}</td>
                       <td><span [attr.aria-label]="member ? (member.recovery ? 'In recovery' : 'Not in recovery') : null">{{ member ? (member.recovery ? 'Yes' : '-') : '' }}</span></td><td>{{ member ? (member.lastingInjuries || '-') : '' }}</td>
                     </tr>
                   }
@@ -125,6 +130,10 @@ import { CardAppearanceComponent, CardAppearanceService } from './card-appearanc
   `
 })
 export class GangRosterComponent {
+  readonly gangRating = gangRating;
+  readonly gangWealth = gangWealth;
+  readonly rank = fighterRank;
+  readonly fighterValue = fighterValue;
   readonly gang = input.required<Gang>();
   readonly territories = input<Territory[]>([]);
   readonly closed = output<void>();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bountyReward, Bounty, Campaign, emptyCampaign, emptyFighterCard, memberForBounty, resolveBounty, validateCampaign } from './campaign.model';
+import { gangRating, gangWealth, advancementCount, fighterValue, bountyReward, Bounty, Campaign, emptyCampaign, emptyFighterCard, memberForBounty, resolveBounty, validateCampaign } from './campaign.model';
 import { TERRITORY_ICONS } from './territory-icon.model';
 
 describe('Campaign schema and bounty calculation', () => {
@@ -145,6 +145,40 @@ describe('Campaign schema and bounty calculation', () => {
     expect(validateCampaign({ ...campaign, wantedBounties: [bounty] }).wantedBounties[0]).toEqual(bounty);
   });
   it('calculates base value plus kills and advancements', () => { expect(bountyReward(bounty)).toBe(220); });
+  it('derives gang totals from models and all stash categories, excluding treasury', () => {
+    const campaign = rosterCampaign();
+    const gang = campaign.gangs[0];
+    gang.credits = 999;
+    gang.members![0].wargear = [{ id: 'mesh', name: 'Mesh', cost: 15 }];
+    gang.stashEquipment = [{ id: 'relic', name: 'Relic', cost: 40, kind: 'other' }];
+    expect(gangRating(gang)).toBe(140);
+    expect(gangWealth(gang)).toBe(180);
+    expect(validateCampaign(campaign).gangs[0].stashEquipment).toEqual(gang.stashEquipment);
+    gang.members![0].wargear = [];
+    gang.stashEquipment.push({ id: 'mesh', name: 'Mesh', cost: 15, kind: 'wargear' });
+    expect(gangRating(gang)).toBe(125);
+    expect(gangWealth(gang)).toBe(180);
+  });
+  it('derives fighter value and advancement count from individually costed entries', () => {
+    const member = { ...bounty, card: emptyFighterCard(), wargear: [{ id: 'armour', name: 'Mesh armour', cost: 15 }], advancementEntries: [{ id: 'advance', name: '+1 BS', cost: 20 }] };
+    member.card.weapons[0] = { ...member.card.weapons[0], name: 'Autogun', cost: 15 };
+    expect(fighterValue(member)).toBe(175);
+    expect(advancementCount(member)).toBe(1);
+    member.card.weapons.splice(0, 1);
+    expect(fighterValue(member)).toBe(160);
+    expect(fighterValue(bounty)).toBe(125);
+  });
+  it('validates cost entries and normalizes derived advancement counts without changing input', () => {
+    const campaign = rosterCampaign();
+    const member = campaign.gangs[0].members![0];
+    member.advancementEntries = [{ id: 'advance', name: '+1 BS', cost: 20 }];
+    expect(validateCampaign(campaign).gangs[0].members![0].advancements).toBe(1);
+    expect(member.advancements).toBe(2);
+    for (const cost of [-1, 1.5, NaN, '15']) {
+      member.wargear = [{ id: 'gear', name: 'Armour', cost: cost as number }];
+      expect(() => validateCampaign(campaign)).toThrow('cost entries');
+    }
+  });
   it('honors an explicit zero override', () => { expect(bountyReward({ ...bounty, customBountyOverride: 0 })).toBe(0); });
   it('accepts empty dynamic collections', () => { expect(validateCampaign(emptyCampaign()).gangs).toEqual([]); });
   it('round-trips every selectable territory icon and rejects invalid icon IDs', () => {

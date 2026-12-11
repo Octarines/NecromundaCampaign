@@ -1,7 +1,7 @@
 import { DOCUMENT, DecimalPipe } from '@angular/common';
 import { Component, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
 import { AbstractControl, FormArray, FormControl, FormGroup, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
-import { Campaign, Gang, GangMember, Territory, bountyReward, resolveBounty } from '../../models/campaign.model';
+import { Campaign, Gang, GangMember, Territory, gangRating, gangWealth, advancementCount, bountyReward, fighterValue, resolveBounty } from '../../models/campaign.model';
 import { CampaignStore } from '../../services/campaign.store';
 import { GangLogoConfig, fallbackLogo } from '../../models/gang-logo.model';
 import { MediaGistService } from '../../services/media-gist.service';
@@ -12,7 +12,9 @@ import { GangLogoEditorComponent } from '../../shared/logos/gang-logo-editor';
 import { MemberEditorComponent } from './member-editor';
 import { FighterCardsComponent } from './fighter-cards';
 import { GangRosterComponent } from './gang-roster';
+import { GangStashComponent } from './gang-stash';
 import { sectorLayout } from '../sector-map/sector-layout';
+import { fighterRank } from '../../models/fighter-rank';
 import { TerritoryIcon } from '../sector-map/territory-icon';
 import { LucideIdCard, LucidePencil, LucidePlus, LucideTrash2, LucideClipboardList, LucideArchive, LucideArchiveRestore } from '@lucide/angular';
 
@@ -31,7 +33,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
 @Component({
   selector: 'app-gang-registry',
   standalone: true,
-  imports: [ReactiveFormsModule, DecimalPipe, GangerPortraitComponent, GangLogoComponent, GangLogoEditorComponent, MemberEditorComponent, FighterCardsComponent, GangRosterComponent, TerritoryIcon, LucideIdCard, LucidePencil, LucidePlus, LucideTrash2, LucideClipboardList, LucideArchive, LucideArchiveRestore],
+  imports: [ReactiveFormsModule, DecimalPipe, GangerPortraitComponent, GangLogoComponent, GangLogoEditorComponent, MemberEditorComponent, FighterCardsComponent, GangRosterComponent, GangStashComponent, TerritoryIcon, LucideIdCard, LucidePencil, LucidePlus, LucideTrash2, LucideClipboardList, LucideArchive, LucideArchiveRestore],
   host: { '(document:keydown.escape)': 'closeDialog()' },
   template: `
     <header class="page-head">
@@ -75,12 +77,14 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
           <dl class="gang-metrics">
             <div><dt>Territories</dt><dd>{{ store.territoryCount(gang.id) }}</dd></div>
             <div><dt>Reputation</dt><dd>{{ gang.reputation | number:'1.0-0' }}</dd></div>
-            <div><dt>Rating</dt><dd>{{ gang.rating | number:'1.0-0' }}</dd></div>
+            <div><dt>Rating</dt><dd>{{ gangRating(gang) | number:'1.0-0' }}</dd></div>
             <div><dt>Credits</dt><dd>{{ gang.credits | number:'1.0-0' }}</dd></div>
-            <div><dt>Wealth</dt><dd>{{ gang.wealth ?? 0 | number:'1.0-0' }}</dd></div>
+            <div><dt>Wealth</dt><dd>{{ gangWealth(gang) | number:'1.0-0' }}</dd></div>
           </dl>
           <div class="gang-ledger">
-            <section class="stash-summary" aria-label="Stash"><h3 class="section-label">Stash</h3><p [class.muted]="!gang.stash">{{ gang.stash || 'Stash empty' }}</p></section>
+            <section class="stash-summary" aria-label="Stash">
+              <app-gang-stash [gang]="gang" [disabled]="saving() || media.busy()" />
+            </section>
             <section class="triumph-summary" aria-label="Triumphs"><h3 class="section-label">Triumphs</h3>
               @if (gang.triumphs?.length) {
                 <dl>@for (entry of gang.triumphs; track $index) { <div><dt>{{ entry.triumph || 'Unnamed triumph' }}</dt><dd>{{ entry.progress || '-' }}</dd></div> }</dl>
@@ -106,9 +110,12 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
             <div class="roster-scroll" role="region" [attr.aria-label]="gang.name + ' fighter roster'" tabindex="0"><table class="member-table"><thead><tr><th scope="col">Fighter / vehicle</th><th scope="col">Type</th><th scope="col">Cost</th><th scope="col">XP<br>Current / next</th><th scope="col">REC</th><th scope="col">Lasting injuries</th><th scope="col" class="campaign-column">Campaign record</th><th scope="col">Actions</th></tr></thead><tbody>
               @for (member of gang.members ?? []; track member.id) {
                 <tr>
-                  <th scope="row"><div class="fighter-cell"><input type="checkbox" [attr.aria-label]="'Select ' + member.fighterName" [checked]="selectedFighters().has(member.id)" (change)="selectFighter(member.id, $any($event.target).checked)"><div class="member-portrait"><app-ganger-portrait [config]="media.get(member.id, member.fighterName, gang.colorHex)" [name]="member.fighterName" /></div><div class="fighter-name"><strong>{{ member.fighterName }}</strong>@if (hasWarrant(gang.id, member.id)) { <span class="chip">{{ member.status }}</span> }</div></div></th>
-                  <td>{{ member.title || '-' }}</td><td>{{ member.baseValue | number:'1.0-0' }}</td><td>{{ member.card?.currentXp ?? 0 }} / {{ member.card?.targetXp ?? 0 }}</td><td>{{ member.recovery ? 'Yes' : '-' }}</td><td class="injuries">{{ member.lastingInjuries || '-' }}</td>
-                  <td class="campaign-column"><span>{{ member.advancements }} advances</span><span>{{ member.kills }} kills / {{ memberReward(member) | number:'1.0-0' }} bounty</span></td>
+                  <th scope="row"><div class="fighter-cell"><input type="checkbox" [attr.aria-label]="'Select ' + member.fighterName" [checked]="selectedFighters().has(member.id)" (change)="selectFighter(member.id, $any($event.target).checked)"><div class="member-portrait"><app-ganger-portrait [portraitUrl]="member.portraitUrl" [config]="media.get(member.id, member.fighterName, gang.colorHex)" [name]="member.fighterName" /></div><div class="fighter-name"><strong>{{ member.fighterName }}</strong>@if (hasWarrant(gang.id, member.id)) { <span class="chip">{{ member.status }}</span> }</div></div></th>
+                  <td>{{ member.title || '-' }}<br><span class="muted">{{ rank(member.card?.currentXp ?? 0).title }}</span></td><td>{{ fighterValue(member) | number:'1.0-0' }}</td><td>{{ member.card?.currentXp ?? 0 }} / {{ rank(member.card?.currentXp ?? 0).targetXp ?? 'MAX' }}</td><td>{{ member.recovery ? 'Yes' : '-' }}</td><td class="injuries">{{ member.lastingInjuries || '-' }}</td>
+                  <td class="campaign-column"><span>{{ advancementCount(member) }} advances</span><span>{{ member.kills }} kills / {{ memberReward(member) | number:'1.0-0' }} bounty</span>
+                    @for (entry of member.wargear ?? []; track entry.id) { <span>{{ entry.name }}</span> }
+                    @if (member.notableGear) { <span>{{ member.notableGear }}</span> }
+                  </td>
                   <td><div class="member-edit"><button type="button" class="icon-button" [attr.aria-label]="'View card for ' + member.fighterName" title="View card" (click)="showCards(gang, member)"><svg lucideIdCard></svg></button>@if (store.unlocked()) { <button type="button" class="icon-button" [attr.aria-label]="'Edit ' + member.fighterName" title="Edit fighter" [disabled]="store.busy() || saving() || media.busy()" (click)="openMember(gang, member)"><svg lucidePencil></svg></button><button type="button" class="icon-button danger" [attr.aria-label]="'Remove fighter ' + member.fighterName" title="Remove fighter" [disabled]="store.busy() || saving() || media.busy()" (click)="openFighterRemoval(gang, member)"><svg lucideTrash2></svg></button> }</div></td>
                 </tr>
               } @empty { <tr><td colspan="8" class="muted">No fighters registered</td></tr> }
@@ -142,11 +149,11 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
                   <datalist id="gang-factions">@for (faction of factions(); track faction) { <option [value]="faction"></option> }</datalist>
                   <label class="field">Player<input formControlName="playerName" autocomplete="off"></label>
                   <div class="field span-2"><label for="gang-color-hex">Banner color</label><div class="color-controls"><input type="color" aria-label="Choose gang banner color" [value]="validColor()" (input)="setColor($any($event.target).value)"><input id="gang-color-hex" formControlName="colorHex" spellcheck="false" placeholder="#77918b" maxlength="7"><div class="swatches" role="group" aria-label="Banner color swatches">@for (color of swatches; track color) { <button type="button" class="swatch" [style.background-color]="color" [attr.aria-label]="'Use banner color ' + color" [attr.aria-pressed]="form.controls.colorHex.value.toLowerCase() === color" [title]="color" (click)="setColor(color)"></button> }</div></div>@if (form.controls.colorHex.touched && form.controls.colorHex.invalid) { <span class="field-error">Use a six-digit hex color, such as #77918b.</span> }</div>
-                  <label class="field">Gang rating<input type="number" formControlName="rating" min="0" step="1" required></label>
+                  <label class="field">Gang rating<output>{{ selected() ? gangRating(selected()!) : 0 }}</output></label>
                   <label class="field">Credits<input type="number" formControlName="credits" min="0" step="1" required></label>
                   <label class="field">Reputation<input type="number" formControlName="reputation" min="0" step="1" required></label>
-                  <label class="field">Wealth<input type="number" formControlName="wealth" min="0" step="1" required></label>
-                  <label class="field span-2">Stash<textarea formControlName="stash" rows="3"></textarea></label>
+                  <label class="field">Wealth<output>{{ selected() ? gangWealth(selected()!) : 0 }}</output></label>
+                  @if (selected()?.stash) { <div class="field span-2"><span>Legacy stash</span><p>{{ selected()?.stash }}</p></div> }
                   <section class="span-2 triumph-editor" formArrayName="triumphs" aria-label="Triumph tracker"><h3 class="section-label">Triumph tracker</h3>
                     @for (entry of form.controls.triumphs.controls; track entry; let index = $index) {
                       <div class="triumph-row" [formGroupName]="index"><label class="field">Triumph<input formControlName="triumph"></label><label class="field">Progress<input formControlName="progress"></label><button type="button" class="icon-button" title="Remove triumph" [attr.aria-label]="'Remove triumph ' + (index + 1)" (click)="form.controls.triumphs.removeAt(index)"><svg lucideTrash2></svg></button></div>
@@ -156,7 +163,7 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
                   <label class="field activity-field"><span>Activity</span><span class="checkbox-label"><input type="checkbox" formControlName="active"> Active gang</span></label>
                   <label class="field span-2">Motto<textarea formControlName="motto" rows="3"></textarea></label>
                   @if (selected()?.active && !form.controls.active.value) { <p class="retirement-warning span-2">Retiring releases every owned zone to UNCLAIMED and records the retirement in each zone's history.</p> }
-                  @if (form.touched && (form.controls.rating.invalid || form.controls.credits.invalid || form.controls.reputation.invalid || form.controls.wealth.invalid)) { <p class="field-error span-2" role="alert">Rating, credits, reputation and wealth must be nonnegative whole numbers.</p> }
+                  @if (form.touched && (form.controls.credits.invalid || form.controls.reputation.invalid)) { <p class="field-error span-2" role="alert">Credits and reputation must be nonnegative whole numbers.</p> }
                 </fieldset>
                 <div class="modal-actions"><button type="button" class="button secondary" [disabled]="(store.busy() || saving() || media.busy())" (click)="closeDialog()">Cancel</button><button type="submit" class="button primary" [disabled]="(store.busy() || saving() || media.busy()) || !media.unlocked() || !media.loaded() || form.invalid">{{ (store.busy() || saving() || media.busy()) ? 'Saving...' : 'Save gang' }}</button></div>
               </form>
@@ -235,15 +242,21 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
     .member-identity .chip { font-size: .6rem; }
     .member-edit { grid-column: 2; display: flex; flex-wrap: wrap; gap: .5rem; }
     .gang-record { container-type: inline-size; }
-    .gang-ledger { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 1rem 1.5rem; margin-bottom: 1.2rem; }
+    .gang-ledger { display: grid; grid-template-columns: minmax(0, 3fr) minmax(160px, 1fr); gap: 1rem 1.5rem; margin-bottom: 1.2rem; padding-bottom: 1.2rem; border-bottom: 1px solid #3c4741; }
     .gang-ledger section { min-width: 0; }
-    .gang-ledger h3 { margin: 0 0 .5rem; }
+    .gang-ledger h3, .holdings h3 { margin: 0 0 .5rem; font-size: .8rem; font-weight: 600; color: var(--amber); }
     .gang-ledger p { margin: 0; font-size: .8rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .triumph-summary dl { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; margin: 0; }
+    .triumph-summary { border-left: 1px solid #3c4741; padding-left: 1.2rem; }
+    .triumph-summary dl { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; margin: 0; }
     .triumph-summary dl > div { display: flex; align-items: stretch; max-width: 100%; min-width: 0; border: 1px solid var(--line); background: color-mix(in srgb, var(--amber) 4%, transparent); }
     .triumph-summary dt, .triumph-summary dd { margin: 0; font-size: .8rem; line-height: 1.6; white-space: pre-wrap; }
     .triumph-summary dl dt, .triumph-summary dl dd { display: flex; align-items: center; min-width: 0; padding: .3rem .55rem; overflow-wrap: anywhere; }
     .triumph-summary dl dd { border-left: 1px solid var(--line); color: var(--text); background: color-mix(in srgb, var(--amber) 6%, transparent); }
+    .triumph-summary dl dt { flex: 1; }
+    @container (max-width: 600px) {
+      .gang-ledger { grid-template-columns: minmax(0, 1fr); }
+      .triumph-summary { border-left: 0; padding-left: 0; border-top: 1px solid #3c4741; padding-top: 1rem; }
+    }
     .roster-scroll { max-width: 100%; overflow-x: auto; margin: .8rem 0; }
     .member-table { width: 100%; min-width: 1000px; border-collapse: collapse; font-size: .8rem; text-align: left; }
     .member-table th, .member-table td { padding: .7rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
@@ -309,6 +322,11 @@ function nonblank(control: AbstractControl): ValidationErrors | null {
   `
 })
 export class GangRegistry {
+  readonly gangRating = gangRating;
+  readonly gangWealth = gangWealth;
+  readonly rank = fighterRank;
+  readonly fighterValue = fighterValue;
+  readonly advancementCount = advancementCount;
   readonly store = inject(CampaignStore);
   readonly media = inject(MediaGistService);
   private readonly saver = inject(PortraitSaveService);
@@ -372,7 +390,7 @@ export class GangRegistry {
     const zones = this.ownedZones();
     return this.store.gangs().filter(gang => (this.filter() === 'all' || gang.active === (this.filter() === 'active')) && (!query || [gang.name, gang.faction, gang.playerName].some(value => value.toLowerCase().includes(query))))
       .sort((first, second) => {
-        const comparison = sort === 'name' ? first.name.localeCompare(second.name) : sort === 'territories' ? (zones.get(first.id)?.length ?? 0) - (zones.get(second.id)?.length ?? 0) : first[sort] - second[sort];
+        const comparison = sort === 'name' ? first.name.localeCompare(second.name) : sort === 'territories' ? (zones.get(first.id)?.length ?? 0) - (zones.get(second.id)?.length ?? 0) : sort === 'rating' ? gangRating(first) - gangRating(second) : first[sort] - second[sort];
         return comparison * direction || first.name.localeCompare(second.name) || first.id.localeCompare(second.id);
       });
   });
@@ -381,10 +399,8 @@ export class GangRegistry {
     faction: new FormControl('', { nonNullable: true }),
     playerName: new FormControl('', { nonNullable: true }),
     colorHex: new FormControl('#77918b', { nonNullable: true, validators: [Validators.pattern(/^#[\da-f]{6}$/i), Validators.required] }),
-    rating: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
     credits: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
     reputation: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
-    wealth: new FormControl(0, { nonNullable: true, validators: [wholeNumber] }),
     stash: new FormControl('', { nonNullable: true }),
     triumphs: new FormArray<FormGroup<{ triumph: FormControl<string>; progress: FormControl<string> }>>([]),
     motto: new FormControl('', { nonNullable: true }),
@@ -410,7 +426,7 @@ export class GangRegistry {
     this.selected.set(gang ?? null);
     this.form.controls.triumphs.clear();
     for (const entry of gang?.triumphs ?? []) this.addTriumph(entry.triumph, entry.progress);
-    this.form.reset(gang ?? { name: '', faction: '', playerName: '', colorHex: '#77918b', rating: 0, credits: 0, reputation: 0, motto: '', active: true });
+    this.form.reset(gang ?? { name: '', faction: '', playerName: '', colorHex: '#77918b', credits: 0, reputation: 0, motto: '', active: true });
     this.openDialog('edit');
   }
 
@@ -463,7 +479,7 @@ export class GangRegistry {
     if (this.dialog() !== 'edit' || this.form.invalid || !this.store.unlocked() || !this.media.unlocked() || !this.media.loaded() || (this.store.busy() || this.saving() || this.media.busy())) return;
     const previous = this.selected();
     const values = this.form.getRawValue();
-    const gang: Gang = { ...values, id: this.draftId, name: values.name.trim(), faction: values.faction.trim(), playerName: values.playerName.trim(), motto: values.motto.trim() };
+    const gang: Gang = { ...values, rating: 0, wealth: 0, id: this.draftId, name: values.name.trim(), faction: values.faction.trim(), playerName: values.playerName.trim(), motto: values.motto.trim() };
     this.saveError.set('');
     this.saving.set(true);
     let saved = false;
@@ -473,7 +489,10 @@ export class GangRegistry {
         if (previous && index < 0) throw new Error('This gang no longer exists. Reopen the registry.');
         if (index >= 0) {
           if (campaign.gangs[index].active && !gang.active) this.releaseTerritories(campaign, gang, 'retired');
-          campaign.gangs[index] = { ...gang, members: campaign.gangs[index].members ?? [] };
+          const stash = previous && values.stash === (previous.stash ?? '') ? campaign.gangs[index].stash : gang.stash;
+          campaign.gangs[index] = { ...campaign.gangs[index], ...gang, stash, members: campaign.gangs[index].members ?? [] };
+          campaign.gangs[index].rating = gangRating(campaign.gangs[index]);
+          campaign.gangs[index].wealth = gangWealth(campaign.gangs[index]);
         } else campaign.gangs.push({ ...gang, members: [] });
       }, gang.id, this.logoDraft());
     } catch (error) { this.saveError.set(error instanceof Error ? error.message : 'The gang record and logo could not be saved.'); }
